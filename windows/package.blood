@@ -5,6 +5,7 @@ Package {
     ffi: Ffi {
         symbols: [
             "GetModuleHandleA",
+            "GetModuleFileNameA",
             "GetProcAddress",
             "GetLastError",
             "GetCurrentProcess",
@@ -48,9 +49,15 @@ Package {
             "GetDC",
             "ReleaseDC",
             "GetPixel",
+            "RegCreateKeyExA",
+            "RegOpenKeyExA",
+            "RegSetValueExA",
+            "RegQueryValueExA",
+            "RegDeleteValueA",
+            "RegCloseKey",
         ]
         windows: Link {
-            libs: ["user32", "gdi32", "kernel32"]
+            libs: ["user32", "gdi32", "kernel32", "advapi32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

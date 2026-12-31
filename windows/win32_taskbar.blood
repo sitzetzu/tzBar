@@ -70,7 +70,15 @@ pub const CMD_TOGGLE_DATE: u64 = 305
 pub const CMD_TOGGLE_DIFF: u64 = 306
 pub const CMD_REFRESH_500: u64 = 307
 pub const CMD_REFRESH_1000: u64 = 308
+pub const CMD_TOGGLE_AUTOSTART: u64 = 309
 pub const CMD_ABOUT: u64 = 398
+
+// Registry constants (HKCU settings + Windows Run key)
+pub const HKEY_CURRENT_USER: u64 = 0xFFFFFFFF80000001
+pub const KEY_READ: u32 = 0x00020019
+pub const KEY_SET_VALUE: u32 = 0x00000002
+pub const REG_SZ: u32 = 1
+pub const REG_DWORD: u32 = 4
 pub const CMD_EXIT: u64 = 399
 
 // Fallback colors in Win32 COLORREF (0x00BBGGRR)
@@ -136,6 +144,7 @@ pub struct WndClassExA {
 extern service Kernel32 {
     fn get_module_handle(name: u64) -> u64 = "GetModuleHandleA"
     fn get_module_handle_name(name: std.ffi.CStr) -> u64 = "GetModuleHandleA"
+    fn get_module_file_name(hmodule: u64, @ptr mut buf: [u8], size: u32) -> u32 = "GetModuleFileNameA"
     fn get_proc_address(hmodule: u64, proc_name: std.ffi.CStr) -> u64 = "GetProcAddress"
     fn get_last_error() -> u32 = "GetLastError"
     fn get_current_process() -> u64 = "GetCurrentProcess"
@@ -216,6 +225,28 @@ extern service Gdi32 {
     fn get_pixel(hdc: u64, x: i32, y: i32) -> u32 = "GetPixel"
 }
 
+
+extern service Advapi32 {
+    fn reg_create_key_ex(
+        hkey: u64,
+        subkey: std.ffi.CStr,
+        reserved: u32,
+        cls: u64,
+        options: u32,
+        sam: u32,
+        sec: u64,
+        mut out_key: u64,
+        mut disp: u32,
+    ) -> i32 = "RegCreateKeyExA"
+    fn reg_open_key_ex(hkey: u64, subkey: std.ffi.CStr, options: u32, sam: u32, mut out_key: u64) -> i32 = "RegOpenKeyExA"
+    fn reg_set_value_dword(hkey: u64, name: std.ffi.CStr, reserved: u32, kind: u32, mut data: u32, cb: u32) -> i32 = "RegSetValueExA"
+    fn reg_set_value_bytes(hkey: u64, name: std.ffi.CStr, reserved: u32, kind: u32, @ptr data: [u8], cb: u32) -> i32 = "RegSetValueExA"
+    fn reg_query_value_dword(hkey: u64, name: std.ffi.CStr, reserved: u64, mut kind: u32, mut data: u32, mut cb: u32) -> i32 = "RegQueryValueExA"
+    fn reg_query_value_probe(hkey: u64, name: std.ffi.CStr, reserved: u64, mut kind: u32, data: u64, mut cb: u32) -> i32 = "RegQueryValueExA"
+    fn reg_delete_value(hkey: u64, name: std.ffi.CStr) -> i32 = "RegDeleteValueA"
+    fn reg_close_key(hkey: u64) -> i32 = "RegCloseKey"
+}
+
 pub struct WidgetState {
     pub top_idx: u64
     pub bot_idx: u64
@@ -226,6 +257,7 @@ pub struct WidgetState {
     pub show_date: bool
     pub show_diff: bool
     pub timer_ms: u32
+    pub autostart: bool
     pub last_minute: i64
     pub last_x: i32
     pub last_y: i32
@@ -399,6 +431,100 @@ priv fn tzbar_zones() -> Vec<SimpleZone> {
     ]
 }
 
+
+priv fn pack_settings(state: WidgetState) -> u32 {
+    let v: u32 = (state.top_idx & 63).to_u32() | (((state.bot_idx & 63).to_u32()) << 6)
+    if (state.use_24h) { v = v | (1 << 12) }
+    if (state.dark_mode) { v = v | (1 << 13) }
+    if (state.bold_label) { v = v | (1 << 14) }
+    if (state.bold_time) { v = v | (1 << 15) }
+    if (state.show_date) { v = v | (1 << 16) }
+    if (state.show_diff) { v = v | (1 << 17) }
+    if (state.timer_ms == 1000) { v = v | (1 << 18) }
+    v
+}
+
+priv fn save_settings(state: WidgetState) needs { Advapi32 } {
+    let hkey: u64 = 0
+    let disp: u32 = 0
+    if (Advapi32.reg_create_key_ex(HKEY_CURRENT_USER, c"Software\\tzbar", 0, 0, 0, KEY_SET_VALUE, 0, mut hkey, mut disp) != 0) {
+        return
+    }
+    let val = pack_settings(state)
+    let _ = Advapi32.reg_set_value_dword(hkey, c"Config", 0, REG_DWORD, mut val, 4)
+    let _ = Advapi32.reg_close_key(hkey)
+}
+
+priv fn load_settings(mut state: WidgetState, zone_count: u64) needs { Advapi32 } {
+    let hkey: u64 = 0
+    if (Advapi32.reg_open_key_ex(HKEY_CURRENT_USER, c"Software\\tzbar", 0, KEY_READ, mut hkey) != 0) {
+        return
+    }
+    let kind: u32 = 0
+    let val: u32 = 0
+    let cb: u32 = 4
+    let rc = Advapi32.reg_query_value_dword(hkey, c"Config", 0, mut kind, mut val, mut cb)
+    let _ = Advapi32.reg_close_key(hkey)
+    if (rc != 0 || kind != REG_DWORD) {
+        return
+    }
+    let top_i = (val & 63).to_u64()
+    let bot_i = ((val >> 6) & 63).to_u64()
+    if (top_i < zone_count) { state.top_idx = top_i }
+    if (bot_i < zone_count) { state.bot_idx = bot_i }
+    state.use_24h = (val & (1 << 12)) != 0
+    state.dark_mode = (val & (1 << 13)) != 0
+    state.bold_label = (val & (1 << 14)) != 0
+    state.bold_time = (val & (1 << 15)) != 0
+    state.show_date = (val & (1 << 16)) != 0
+    state.show_diff = (val & (1 << 17)) != 0
+    state.timer_ms = if ((val & (1 << 18)) != 0) { 1000 } else { 500 }
+}
+
+priv fn is_autostart_enabled() -> bool needs { Advapi32 } {
+    let hkey: u64 = 0
+    if (Advapi32.reg_open_key_ex(HKEY_CURRENT_USER, c"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_READ, mut hkey) != 0) {
+        return false
+    }
+    let kind: u32 = 0
+    let cb: u32 = 0
+    let rc = Advapi32.reg_query_value_probe(hkey, c"tzbar", 0, mut kind, 0, mut cb)
+    let _ = Advapi32.reg_close_key(hkey)
+    rc == 0 && kind == REG_SZ && cb > 0
+}
+
+priv fn set_autostart(enable: bool) -> bool needs { Advapi32, Kernel32 } {
+    let hkey: u64 = 0
+    let disp: u32 = 0
+    if (Advapi32.reg_create_key_ex(
+        HKEY_CURRENT_USER,
+        c"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+        0,
+        0,
+        0,
+        KEY_SET_VALUE,
+        0,
+        mut hkey,
+        mut disp,
+    ) != 0) {
+        return false
+    }
+    let ok = if (enable) {
+        let buf: Vec<u8> = Vec.filled(520, 0)
+        let n = Kernel32.get_module_file_name(0, mut buf, 519)
+        if (n > 0) {
+            Advapi32.reg_set_value_bytes(hkey, c"tzbar", 0, REG_SZ, buf, n + 1) == 0
+        } else {
+            false
+        }
+    } else {
+        let rc = Advapi32.reg_delete_value(hkey, c"tzbar")
+        rc == 0 || rc == 2
+    }
+    let _ = Advapi32.reg_close_key(hkey)
+    ok
+}
+
 priv fn trim_working_set() needs { Kernel32 } {
     let _ = Kernel32.set_process_working_set_size(Kernel32.get_current_process(), SIZE_MAX, SIZE_MAX)
 }
@@ -556,7 +682,7 @@ priv fn check_flag(on: bool) -> u32 {
     if (on) { MF_STRING | MF_CHECKED } else { MF_STRING }
 }
 
-priv fn show_context_menu(hwnd: u64, zones: Vec<SimpleZone>, mut state: WidgetState) -> bool needs { User32, Gdi32 } {
+priv fn show_context_menu(hwnd: u64, zones: Vec<SimpleZone>, mut state: WidgetState) -> bool needs { User32, Gdi32, Advapi32, Kernel32 } {
     let menu = User32.create_popup_menu()
     let top_sub = build_zone_submenu(zones, CMD_TOP_BASE, state.top_idx)
     let bot_sub = build_zone_submenu(zones, CMD_BOT_BASE, state.bot_idx)
@@ -585,6 +711,7 @@ priv fn show_context_menu(hwnd: u64, zones: Vec<SimpleZone>, mut state: WidgetSt
         let _ = User32.append_menu(menu, MF_POPUP, rate_sub, c"Refresh rate")
     }
     let _ = User32.append_menu_sep(menu, MF_SEPARATOR, 0, 0)
+    let _ = User32.append_menu(menu, check_flag(state.autostart), CMD_TOGGLE_AUTOSTART, c"Start with Windows")
     let _ = User32.append_menu(menu, MF_STRING, CMD_ABOUT, c"About...")
     let _ = User32.append_menu(menu, MF_STRING, CMD_EXIT, c"Exit")
 
@@ -608,7 +735,7 @@ priv fn show_context_menu(hwnd: u64, zones: Vec<SimpleZone>, mut state: WidgetSt
     if (cmd == CMD_ABOUT) {
         let _ = User32.message_box(
             hwnd,
-            c"tzbar v1.0.0\nVibe Coded by: Sitzetzu\nBuilt in 100% Blood Programming.",
+            c"tzbar v1.0.0\nVibe Coded by: Sitzetzu\nBuilt with Blood Language.",
             c"About tzbar",
             MB_ICONINFORMATION,
         )
@@ -616,40 +743,55 @@ priv fn show_context_menu(hwnd: u64, zones: Vec<SimpleZone>, mut state: WidgetSt
     }
     if (cmd >= CMD_TOP_BASE && cmd < CMD_TOP_BASE + zones.len()) {
         state.top_idx = cmd - CMD_TOP_BASE
+        save_settings(state)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd >= CMD_BOT_BASE && cmd < CMD_BOT_BASE + zones.len()) {
         state.bot_idx = cmd - CMD_BOT_BASE
+        save_settings(state)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd == CMD_TOGGLE_24H) {
         state.use_24h = !state.use_24h
+        save_settings(state)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd == CMD_TOGGLE_BOLD_LABEL) {
         state.bold_label = !state.bold_label
+        save_settings(state)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd == CMD_TOGGLE_BOLD_TIME) {
         state.bold_time = !state.bold_time
+        save_settings(state)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd == CMD_TOGGLE_DATE) {
         state.show_date = !state.show_date
+        save_settings(state)
         dock_next_to_tray(hwnd, mut state)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd == CMD_TOGGLE_DIFF) {
         state.show_diff = !state.show_diff
+        save_settings(state)
         dock_next_to_tray(hwnd, mut state)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd == CMD_TOGGLE_DARK) {
         state.dark_mode = !state.dark_mode
+        save_settings(state)
         let fallback = if (state.dark_mode) { DARK_BG_FALLBACK } else { LIGHT_BG_FALLBACK }
         state.sampled_bg = sample_taskbar_bg(state.last_x, state.last_y, fallback)
         let _ = User32.invalidate_rect(hwnd, 0, 1)
     } else if (cmd == CMD_REFRESH_500) {
         state.timer_ms = 500
+        save_settings(state)
         let _ = User32.kill_timer(hwnd, TIMER_ID)
         let _ = User32.set_timer(hwnd, TIMER_ID, 500, 0)
     } else if (cmd == CMD_REFRESH_1000) {
         state.timer_ms = 1000
+        save_settings(state)
         let _ = User32.kill_timer(hwnd, TIMER_ID)
         let _ = User32.set_timer(hwnd, TIMER_ID, 1000, 0)
+    } else if (cmd == CMD_TOGGLE_AUTOSTART) {
+        let next = !state.autostart
+        if (set_autostart(next)) {
+            state.autostart = next
+        }
     }
     false
 }
@@ -725,7 +867,7 @@ priv fn format_short(t: std.time.TimeOfDay, use_24h: bool) -> str {
 }
 
 pub fn main() -> u8 {
-    provide { Kernel32, User32, Gdi32, std.sys.Clock.Live } {
+    provide { Kernel32, User32, Gdi32, Advapi32, std.sys.Clock.Live } {
         let inst = Kernel32.get_module_handle(0)
         let user32_mod = Kernel32.get_module_handle_name(c"user32.dll")
         let def_wndproc = if (user32_mod != 0) {
@@ -789,6 +931,7 @@ pub fn main() -> u8 {
             show_date: false
             show_diff: false
             timer_ms: TIMER_MS
+            autostart: false
             last_minute: -1
             last_x: -1
             last_y: -1
@@ -796,10 +939,13 @@ pub fn main() -> u8 {
             last_h: WIDGET_H
             sampled_bg: LIGHT_BG_FALLBACK
         }
+        let zones = tzbar_zones()
+        load_settings(mut state, zones.len())
+        state.autostart = is_autostart_enabled()
         dock_next_to_tray(hwnd, mut state)
         let _ = User32.show_window(hwnd, SW_SHOWNOACTIVATE)
         let _ = User32.update_window(hwnd)
-        let _ = User32.set_timer(hwnd, TIMER_ID, TIMER_MS, 0)
+        let _ = User32.set_timer(hwnd, TIMER_ID, state.timer_ms, 0)
 
         let msg = Msg {
             hwnd: 0
@@ -811,7 +957,6 @@ pub fn main() -> u8 {
             pt: Point { x: 0, y: 0 }
             _pad1: 0
         }
-        let zones = tzbar_zones()
         let font_normal = Gdi32.create_font(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, c"Segoe UI")
         let font_bold = Gdi32.create_font(-12, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, c"Segoe UI")
         let bg_brush = Gdi32.create_solid_brush(state.sampled_bg)
@@ -825,6 +970,7 @@ pub fn main() -> u8 {
             }
             if (msg.message == WM_LBUTTONDOWN) {
                 state.bot_idx = (state.bot_idx + 1) % zones.len()
+                save_settings(state)
                 let _ = User32.invalidate_rect(hwnd, 0, 1)
                 continue
             }
@@ -839,6 +985,7 @@ pub fn main() -> u8 {
             }
             if (msg.message == WM_MBUTTONDOWN) {
                 state.dark_mode = !state.dark_mode
+                save_settings(state)
                 let fallback = if (state.dark_mode) { DARK_BG_FALLBACK } else { LIGHT_BG_FALLBACK }
                 state.sampled_bg = sample_taskbar_bg(state.last_x, state.last_y, fallback)
                 let _ = User32.invalidate_rect(hwnd, 0, 1)

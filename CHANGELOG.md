@@ -11,6 +11,9 @@ All notable changes to **tzbar** are documented in this file.
 - Defaults set to **MNL** (`UTC+8`) on top and **CA** (California, `UTC-8` with automatic US DST) on bottom in 12-hour format.
 - Right-click context menu with version header (`tzbar v1.0.0`), independent **Top timezone** / **Bottom timezone** pickers, **24-hour format**, **Bold labels**, **Bold time**, **Show date**, **Show hour diff**, **Dark taskbar theme**, and **Exit**.
 - Automatic taskbar docking to the left of TrafficMonitor (when present) or `TrayNotifyWnd`, vertically centered on the taskbar.
+- Automatic settings persistence in `HKCU\Software\tzbar` (top/bottom timezones, 12h/24h, bold labels/time, show date/diff, dark theme, refresh rate).
+- **Start with Windows** toggle in the right-click menu (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`).
+- **About...** dialog (`Vibe Coded by: Sitzetzu`, `Built with Blood Language.`).
 - `--version` / `-v` flag in the CLI preview.
 
 ### Fixed
