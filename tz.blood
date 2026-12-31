@@ -1,0 +1,276 @@
+namespace tzbar
+
+// Core timezone catalog, DST offset calculation, and TrafficMonitor-style
+// two-line formatting in 100% pure Blood.
+
+@derive(Copy, Eq, Show)
+pub enum DstRule {
+    None
+    Us
+    Eu
+    Au
+}
+
+@derive(Eq, Show)
+pub struct TzEntry {
+    pub code: str
+    pub base_offset_sec: i64
+    pub dst: DstRule
+}
+
+@derive(Eq, Show)
+pub struct TzPair {
+    pub top: TzEntry
+    pub bottom: TzEntry
+}
+
+@derive(Copy, Eq, Show)
+pub struct ClockFormat {
+    pub use_24h: bool
+    pub show_seconds: bool
+}
+
+@derive(Eq, Show)
+pub struct ZoneReading {
+    pub code: str
+    pub time_text: str
+    pub day_delta: i64
+    pub weekday: str
+    pub offset_label: str
+}
+
+@derive(Eq, Show)
+pub struct WidgetLines {
+    pub top: str
+    pub bottom: str
+    pub top_label: str
+    pub top_value: str
+    pub bottom_label: str
+    pub bottom_value: str
+}
+
+pub fn default_format() -> ClockFormat {
+    ClockFormat { use_24h: false, show_seconds: false }
+}
+
+pub fn preset_pairs() -> Vec<TzPair> {
+    let mnl = TzEntry { code: "MNL", base_offset_sec: 8 * 3600, dst: .None }
+    let utc = TzEntry { code: "UTC", base_offset_sec: 0, dst: .None }
+    let nyc = TzEntry { code: "NYC", base_offset_sec: -5 * 3600, dst: .Us }
+    let lon = TzEntry { code: "LON", base_offset_sec: 0, dst: .Eu }
+    let tyo = TzEntry { code: "TYO", base_offset_sec: 9 * 3600, dst: .None }
+    let sfo = TzEntry { code: "SFO", base_offset_sec: -8 * 3600, dst: .Us }
+    let sgp = TzEntry { code: "SGP", base_offset_sec: 8 * 3600, dst: .None }
+    let syd = TzEntry { code: "SYD", base_offset_sec: 10 * 3600, dst: .Au }
+    [
+        TzPair { top: mnl.clone(), bottom: utc },
+        TzPair { top: mnl.clone(), bottom: nyc },
+        TzPair { top: mnl, bottom: lon },
+        TzPair { top: tyo, bottom: sfo },
+        TzPair { top: sgp, bottom: syd },
+    ]
+}
+
+priv fn weekday_index(w: std.time.Weekday) -> i64 {
+    match w {
+        .Sun => 0
+        .Mon => 1
+        .Tue => 2
+        .Wed => 3
+        .Thu => 4
+        .Fri => 5
+        .Sat => 6
+    }
+}
+
+priv fn nth_sunday(year: i32, month: std.time.Month, n: u8) -> u8 {
+    let first = std.time.date(year, month, 1) catch { std.Malformed { .. } => return 1 }
+    let dow = weekday_index(std.time.weekday(first))
+    let first_sun = 1 + ((7 - dow) % 7)
+    (first_sun + (n.to_i64() - 1) * 7).to_u8()
+}
+
+priv fn last_sunday(year: i32, month: std.time.Month) -> u8 {
+    let dim = std.time.days_in_month(year, month)
+    let dim_day = std.time.Day(dim)
+    let last = std.time.date(year, month, dim_day) catch { std.Malformed { .. } => return dim }
+    let dow = weekday_index(std.time.weekday(last))
+    (dim.to_i64() - dow).to_u8()
+}
+
+priv fn is_dst_active(utc_dt: std.time.DateTime, rule: DstRule, base_offset_sec: i64) -> bool {
+    let y = utc_dt.date.year
+    let m = utc_dt.date.month
+    let d = utc_dt.date.day
+    let h = utc_dt.time.hour.to_i64()
+    match rule {
+        .None => false
+        .Us => {
+            // Starts 2nd Sunday in March at 02:00 local standard time
+            // Ends 1st Sunday in November at 02:00 local daylight time
+            let start_day = nth_sunday(y, std.time.Month(3), 2)
+            let end_day = nth_sunday(y, std.time.Month(11), 1)
+            let start_utc_hour = 2 - (base_offset_sec / 3600)
+            let end_utc_hour = 2 - (base_offset_sec / 3600) - 1
+            if (m < 3 || m > 11) {
+                return false
+            }
+            if (m > 3 && m < 11) {
+                return true
+            }
+            if (m == 3) {
+                return d > start_day || (d == start_day && h >= start_utc_hour)
+            }
+            d < end_day || (d == end_day && h < end_utc_hour)
+        }
+        .Eu => {
+            // Starts last Sunday in March at 01:00 UTC
+            // Ends last Sunday in October at 01:00 UTC
+            let start_day = last_sunday(y, std.time.Month(3))
+            let end_day = last_sunday(y, std.time.Month(10))
+            if (m < 3 || m > 10) {
+                return false
+            }
+            if (m > 3 && m < 10) {
+                return true
+            }
+            if (m == 3) {
+                return d > start_day || (d == start_day && h >= 1)
+            }
+            d < end_day || (d == end_day && h < 1)
+        }
+        .Au => {
+            // Australia (AEST/AEDT): starts 1st Sunday in October at 02:00 AEST (16:00 UTC prev day)
+            // Ends 1st Sunday in April at 03:00 AEDT (16:00 UTC prev day)
+            let start_day = nth_sunday(y, std.time.Month(10), 1)
+            let end_day = nth_sunday(y, std.time.Month(4), 1)
+            if (m > 4 && m < 10) {
+                return false
+            }
+            if (m < 4 || m > 10) {
+                return true
+            }
+            if (m == 10) {
+                let start_prev = start_day - 1
+                return d > start_prev || (d == start_prev && h >= 16)
+            }
+            let end_prev = end_day - 1
+            d < end_prev || (d == end_prev && h < 16)
+        }
+    }
+}
+
+pub fn effective_offset_sec(ts: std.time.Timestamp, zone: TzEntry) -> i64 {
+    let utc_dt = std.time.utc(ts)
+    if (is_dst_active(utc_dt, zone.dst, zone.base_offset_sec)) {
+        zone.base_offset_sec + 3600
+    } else {
+        zone.base_offset_sec
+    }
+}
+
+priv fn push_two_digits(mut out: str, n: u8) {
+    if (n < 10) {
+        out.push("0")
+    }
+    std.text.push_u64(mut out, n.to_u64())
+}
+
+pub fn format_offset_label(offset_sec: i64) -> str {
+    let sign = if (offset_sec < 0) { "-" } else { "+" }
+    let abs_sec = if (offset_sec < 0) { -offset_sec } else { offset_sec }
+    let hours = abs_sec / 3600
+    let mins = (abs_sec % 3600) / 60
+    let out = "UTC$sign"
+    std.text.push_u64(mut out, hours.to_u64())
+    if (mins > 0) {
+        out.push(":")
+        push_two_digits(mut out, mins.to_u8())
+    }
+    out
+}
+
+pub fn format_clock_time(t: std.time.TimeOfDay, fmt: ClockFormat) -> str {
+    let out = ""
+    if (fmt.use_24h) {
+        push_two_digits(mut out, t.hour)
+        out.push(":")
+        push_two_digits(mut out, t.minute)
+        if (fmt.show_seconds) {
+            out.push(":")
+            push_two_digits(mut out, t.second)
+        }
+        return out
+    }
+    let raw_h = t.hour
+    let suffix = if (raw_h < 12) { "AM" } else { "PM" }
+    let h12: u8 = if (raw_h == 0) {
+        12
+    } else if (raw_h > 12) {
+        raw_h - 12
+    } else {
+        raw_h
+    }
+    if (h12 < 10) {
+        out.push(" ")
+    }
+    std.text.push_u64(mut out, h12.to_u64())
+    out.push(":")
+    push_two_digits(mut out, t.minute)
+    if (fmt.show_seconds) {
+        out.push(":")
+        push_two_digits(mut out, t.second)
+    }
+    out.push(" ")
+    out.push(suffix)
+    out
+}
+
+pub fn read_zone(ts: std.time.Timestamp, zone: TzEntry, ref_date: std.time.Date, fmt: ClockFormat) -> ZoneReading {
+    let offset = effective_offset_sec(ts, zone)
+    let dt = std.time.at_offset(ts, offset)
+    let day_delta = std.time.days_from_civil(dt.date) - std.time.days_from_civil(ref_date)
+    ZoneReading {
+        code: zone.code.clone()
+        time_text: format_clock_time(dt.time, fmt)
+        day_delta
+        weekday: std.time.weekday_short(std.time.weekday(dt.date))
+        offset_label: format_offset_label(offset)
+    }
+}
+
+priv fn format_value(r: ZoneReading) -> str {
+    if (r.day_delta > 0) {
+        "${r.time_text} +${r.day_delta}"
+    } else if (r.day_delta < 0) {
+        "${r.time_text} ${r.day_delta}"
+    } else {
+        r.time_text.clone()
+    }
+}
+
+// Formats a timezone pair into two compact TrafficMonitor-style rows:
+//   MNL: 10:42 AM
+//   UTC:  2:42 AM
+pub fn format_widget_lines(ts: std.time.Timestamp, pair: TzPair, fmt: ClockFormat) -> WidgetLines {
+    let top_offset = effective_offset_sec(ts, pair.top)
+    let ref_date = std.time.at_offset(ts, top_offset).date
+    let top_r = read_zone(ts, pair.top, ref_date, fmt)
+    let bottom_r = read_zone(ts, pair.bottom, ref_date, fmt)
+    let top_label = "${top_r.code}:"
+    let bottom_label = "${bottom_r.code}:"
+    let top_value = format_value(top_r)
+    let bottom_value = format_value(bottom_r)
+    WidgetLines {
+        top: "$top_label $top_value"
+        bottom: "$bottom_label $bottom_value"
+        top_label
+        top_value
+        bottom_label
+        bottom_value
+    }
+}
+
+pub fn now_timestamp() -> std.time.Timestamp needs { std.sys.Clock } {
+    std.time.Timestamp { ns: std.time.wall_ns() }
+}

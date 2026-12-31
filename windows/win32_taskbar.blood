@@ -1,0 +1,930 @@
+namespace tzbar_win32
+
+// 100% Blood Windows 11/10 taskbar timezone widget.
+//
+// Features:
+//   - Docks directly to the left of TrafficMonitor (when present) or the system
+//     tray overflow chevron (^), vertically aligned to the taskbar.
+//   - Samples the exact taskbar background pixel color so ClearType text blends
+//     seamlessly AND the entire widget box is 100% clickable (no click-through gaps).
+//   - All 38 standard UTC offsets (UTC-12:00 to UTC+14:00) grouped by region.
+//   - Automatic US / EU / Australia DST switching (defaults: MNL top, CA bottom, 12h).
+//   - Right-click menu: Top/Bottom timezone, 24h, Bold labels, Bold time,
+//     Show date, Show hour diff, Dark taskbar theme, Exit.
+//   - ~0.6 MB working set, standalone single executable, zero C source files.
+
+// Win32 constants
+pub const WS_POPUP: u32 = 0x80000000
+pub const WS_EX_TOOLWINDOW: u32 = 0x00000080
+pub const WS_EX_TOPMOST: u32 = 0x00000008
+pub const WS_EX_NOACTIVATE: u32 = 0x08000000
+pub const SW_SHOWNOACTIVATE: i32 = 4
+pub const SWP_NOSIZE: u32 = 0x0001
+pub const SWP_NOMOVE: u32 = 0x0002
+pub const SWP_NOACTIVATE: u32 = 0x0010
+pub const SWP_SHOWWINDOW: u32 = 0x0040
+pub const HWND_TOPMOST: u64 = 0xFFFFFFFFFFFFFFFF
+pub const SIZE_MAX: u64 = 0xFFFFFFFFFFFFFFFF
+pub const WM_DESTROY: u32 = 0x0002
+pub const WM_PAINT: u32 = 0x000F
+pub const WM_TIMER: u32 = 0x0113
+pub const WM_KEYDOWN: u32 = 0x0100
+pub const WM_LBUTTONDOWN: u32 = 0x0201
+pub const WM_RBUTTONDOWN: u32 = 0x0204
+pub const WM_MBUTTONDOWN: u32 = 0x0207
+pub const VK_ESCAPE: u64 = 0x1B
+pub const TRANSPARENT: i32 = 1
+pub const IDC_ARROW: u64 = 32512
+pub const FW_NORMAL: i32 = 400
+pub const FW_BOLD: i32 = 700
+pub const DEFAULT_CHARSET: u32 = 1
+pub const CLEARTYPE_QUALITY: u32 = 5
+pub const TIMER_ID: u64 = 1
+pub const TIMER_MS: u32 = 500
+pub const WIDGET_H: i32 = 40
+pub const DOCK_GAP: i32 = 6
+pub const MB_ICONERROR: u32 = 0x00000010
+pub const MB_ICONINFORMATION: u32 = 0x00000040
+pub const CLR_INVALID: u32 = 0xFFFFFFFF
+
+// Menu flags & command IDs
+pub const APP_VERSION: std.ffi.CStr = c"tzbar v1.0.0"
+pub const MF_STRING: u32 = 0x0000
+pub const MF_GRAYED: u32 = 0x0001
+pub const MF_DISABLED: u32 = 0x0002
+pub const MF_CHECKED: u32 = 0x0008
+pub const MF_POPUP: u32 = 0x0010
+pub const MF_SEPARATOR: u32 = 0x0800
+pub const TPM_LEFTALIGN: u32 = 0x0000
+pub const TPM_RIGHTBUTTON: u32 = 0x0002
+pub const TPM_BOTTOMALIGN: u32 = 0x0020
+pub const TPM_NONOTIFY: u32 = 0x0080
+pub const TPM_RETURNCMD: u32 = 0x0100
+pub const CMD_TOP_BASE: u64 = 100
+pub const CMD_BOT_BASE: u64 = 200
+pub const CMD_TOGGLE_24H: u64 = 301
+pub const CMD_TOGGLE_DARK: u64 = 302
+pub const CMD_TOGGLE_BOLD_LABEL: u64 = 303
+pub const CMD_TOGGLE_BOLD_TIME: u64 = 304
+pub const CMD_TOGGLE_DATE: u64 = 305
+pub const CMD_TOGGLE_DIFF: u64 = 306
+pub const CMD_REFRESH_500: u64 = 307
+pub const CMD_REFRESH_1000: u64 = 308
+pub const CMD_ABOUT: u64 = 398
+pub const CMD_EXIT: u64 = 399
+
+// Fallback colors in Win32 COLORREF (0x00BBGGRR)
+pub const LIGHT_BG_FALLBACK: u32 = 0x00DFE5E5
+pub const LIGHT_LABEL: u32 = 0x00B85F00
+pub const LIGHT_TEXT: u32 = 0x001E1E1E
+pub const DARK_BG_FALLBACK: u32 = 0x00202020
+pub const DARK_LABEL: u32 = 0x00FFAA4C
+pub const DARK_TEXT: u32 = 0x00F3F3F3
+
+@repr(C) @derive(Copy)
+pub struct Rect {
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct Point {
+    pub x: i32
+    pub y: i32
+}
+
+@repr(C) @derive(Copy)
+pub struct Msg {
+    pub hwnd: u64
+    pub message: u32
+    pub _pad0: u32
+    pub wparam: u64
+    pub lparam: i64
+    pub time: u32
+    pub pt: Point
+    pub _pad1: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct PaintStruct {
+    pub hdc: u64
+    pub f_erase: i32
+    pub rc_paint: Rect
+    pub f_restore: i32
+    pub f_inc_update: i32
+    pub rgb_reserved: [u8; 32]
+}
+
+@repr(C) @derive(Copy)
+pub struct WndClassExA {
+    pub cb_size: u32
+    pub style: u32
+    pub lpfn_wnd_proc: u64
+    pub cb_cls_extra: i32
+    pub cb_wnd_extra: i32
+    pub h_instance: u64
+    pub h_icon: u64
+    pub h_cursor: u64
+    pub hbr_background: u64
+    pub lpsz_menu_name: u64
+    pub lpsz_class_name: u64
+    pub h_icon_sm: u64
+}
+
+extern service Kernel32 {
+    fn get_module_handle(name: u64) -> u64 = "GetModuleHandleA"
+    fn get_module_handle_name(name: std.ffi.CStr) -> u64 = "GetModuleHandleA"
+    fn get_proc_address(hmodule: u64, proc_name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn get_last_error() -> u32 = "GetLastError"
+    fn get_current_process() -> u64 = "GetCurrentProcess"
+    fn set_process_working_set_size(proc: u64, min_bytes: u64, max_bytes: u64) -> i32 = "SetProcessWorkingSetSize"
+}
+
+extern service User32 {
+    fn find_window(cls: std.ffi.CStr, title: u64) -> u64 = "FindWindowA"
+    fn find_window_ex(parent: u64, after: u64, cls: std.ffi.CStr, title: u64) -> u64 = "FindWindowExA"
+    fn find_window_ex_any(parent: u64, after: u64, cls: u64, title: u64) -> u64 = "FindWindowExA"
+    fn get_window_rect(hwnd: u64, mut rc: Rect) -> i32 = "GetWindowRect"
+    fn is_window_visible(hwnd: u64) -> i32 = "IsWindowVisible"
+    fn set_window_pos(hwnd: u64, insert_after: u64, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn register_class(wc: WndClassExA) -> u16 = "RegisterClassExA"
+    fn create_window_ex(
+        ex_style: u32,
+        cls: std.ffi.CStr,
+        title: std.ffi.CStr,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: u64,
+        menu: u64,
+        inst: u64,
+        param: u64,
+    ) -> u64 = "CreateWindowExA"
+    fn show_window(hwnd: u64, cmd: i32) -> i32 = "ShowWindow"
+    fn update_window(hwnd: u64) -> i32 = "UpdateWindow"
+    fn destroy_window(hwnd: u64) -> i32 = "DestroyWindow"
+    fn get_message(mut msg: Msg, hwnd: u64, min: u32, max: u32) -> i32 = "GetMessageA"
+    fn translate_message(msg: Msg) -> i32 = "TranslateMessage"
+    fn dispatch_message(msg: Msg) -> i64 = "DispatchMessageA"
+    fn post_quit_message(code: i32) = "PostQuitMessage"
+    fn set_timer(hwnd: u64, id: u64, elapse: u32, cb: u64) -> u64 = "SetTimer"
+    fn kill_timer(hwnd: u64, id: u64) -> i32 = "KillTimer"
+    fn invalidate_rect(hwnd: u64, rc: u64, erase: i32) -> i32 = "InvalidateRect"
+    fn begin_paint(hwnd: u64, mut ps: PaintStruct) -> u64 = "BeginPaint"
+    fn end_paint(hwnd: u64, ps: PaintStruct) -> i32 = "EndPaint"
+    fn fill_rect(hdc: u64, rc: Rect, brush: u64) -> i32 = "FillRect"
+    fn load_cursor(inst: u64, name: u64) -> u64 = "LoadCursorA"
+    fn message_box(hwnd: u64, text: std.ffi.CStr, caption: std.ffi.CStr, flags: u32) -> i32 = "MessageBoxA"
+    fn create_popup_menu() -> u64 = "CreatePopupMenu"
+    fn append_menu(menu: u64, flags: u32, id: u64, item: std.ffi.CStr) -> i32 = "AppendMenuA"
+    fn append_menu_sep(menu: u64, flags: u32, id: u64, item: u64) -> i32 = "AppendMenuA"
+    fn track_popup_menu(menu: u64, flags: u32, x: i32, y: i32, reserved: i32, hwnd: u64, rect: u64) -> u32 = "TrackPopupMenu"
+    fn destroy_menu(menu: u64) -> i32 = "DestroyMenu"
+    fn get_cursor_pos(mut pt: Point) -> i32 = "GetCursorPos"
+    fn set_foreground_window(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn get_dc(hwnd: u64) -> u64 = "GetDC"
+    fn release_dc(hwnd: u64, hdc: u64) -> i32 = "ReleaseDC"
+}
+
+extern service Gdi32 {
+    fn create_solid_brush(color: u32) -> u64 = "CreateSolidBrush"
+    fn delete_object(obj: u64) -> i32 = "DeleteObject"
+    fn create_font(
+        height: i32,
+        width: i32,
+        escapement: i32,
+        orientation: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strikeout: u32,
+        charset: u32,
+        out_precision: u32,
+        clip_precision: u32,
+        quality: u32,
+        pitch: u32,
+        face: std.ffi.CStr,
+    ) -> u64 = "CreateFontA"
+    fn select_object(hdc: u64, obj: u64) -> u64 = "SelectObject"
+    fn set_bk_mode(hdc: u64, mode: i32) -> i32 = "SetBkMode"
+    fn set_text_color(hdc: u64, color: u32) -> u32 = "SetTextColor"
+    fn text_out(hdc: u64, x: i32, y: i32, s: std.ffi.CStr, len: i32) -> i32 = "TextOutA"
+    fn get_pixel(hdc: u64, x: i32, y: i32) -> u32 = "GetPixel"
+}
+
+pub struct WidgetState {
+    pub top_idx: u64
+    pub bot_idx: u64
+    pub use_24h: bool
+    pub dark_mode: bool
+    pub bold_label: bool
+    pub bold_time: bool
+    pub show_date: bool
+    pub show_diff: bool
+    pub timer_ms: u32
+    pub last_minute: i64
+    pub last_x: i32
+    pub last_y: i32
+    pub last_w: i32
+    pub last_h: i32
+    pub sampled_bg: u32
+}
+
+@derive(Copy, Eq)
+pub enum DstRule {
+    None
+    Us
+    Eu
+    Au
+}
+
+// group: 0 = Americas/West, 1 = Europe/Africa, 2 = Middle East/Asia, 3 = Australia/Pacific
+pub struct SimpleZone {
+    pub label: std.ffi.CStr
+    pub menu_name: std.ffi.CStr
+    pub offset_sec: i64
+    pub group: u8
+    pub dst: DstRule
+}
+
+priv fn widget_width(state: WidgetState) -> i32 {
+    let w: i32 = 104
+    if (state.show_date) {
+        w += 38
+    }
+    if (state.show_diff) {
+        w += 36
+    }
+    w
+}
+
+priv fn weekday_index(w: std.time.Weekday) -> i64 {
+    match w {
+        .Sun => 0
+        .Mon => 1
+        .Tue => 2
+        .Wed => 3
+        .Thu => 4
+        .Fri => 5
+        .Sat => 6
+    }
+}
+
+priv fn nth_sunday(year: i32, month: std.time.Month, n: u8) -> u8 {
+    let first = std.time.date(year, month, 1) catch { std.Malformed { .. } => return 1 }
+    let dow = weekday_index(std.time.weekday(first))
+    let first_sun = 1 + ((7 - dow) % 7)
+    (first_sun + (n.to_i64() - 1) * 7).to_u8()
+}
+
+priv fn last_sunday(year: i32, month: std.time.Month) -> u8 {
+    let dim = std.time.days_in_month(year, month)
+    let dim_day = std.time.Day(dim)
+    let last = std.time.date(year, month, dim_day) catch { std.Malformed { .. } => return dim }
+    let dow = weekday_index(std.time.weekday(last))
+    (dim.to_i64() - dow).to_u8()
+}
+
+priv fn is_dst_active(utc_dt: std.time.DateTime, rule: DstRule, base_offset_sec: i64) -> bool {
+    let y = utc_dt.date.year
+    let m = utc_dt.date.month
+    let d = utc_dt.date.day
+    let h = utc_dt.time.hour.to_i64()
+    match rule {
+        .None => false
+        .Us => {
+            let start_day = nth_sunday(y, std.time.Month(3), 2)
+            let end_day = nth_sunday(y, std.time.Month(11), 1)
+            let start_utc_hour = 2 - (base_offset_sec / 3600)
+            let end_utc_hour = 2 - (base_offset_sec / 3600) - 1
+            if (m < 3 || m > 11) {
+                return false
+            }
+            if (m > 3 && m < 11) {
+                return true
+            }
+            if (m == 3) {
+                return d > start_day || (d == start_day && h >= start_utc_hour)
+            }
+            d < end_day || (d == end_day && h < end_utc_hour)
+        }
+        .Eu => {
+            let start_day = last_sunday(y, std.time.Month(3))
+            let end_day = last_sunday(y, std.time.Month(10))
+            if (m < 3 || m > 10) {
+                return false
+            }
+            if (m > 3 && m < 10) {
+                return true
+            }
+            if (m == 3) {
+                return d > start_day || (d == start_day && h >= 1)
+            }
+            d < end_day || (d == end_day && h < 1)
+        }
+        .Au => {
+            let start_day = nth_sunday(y, std.time.Month(10), 1)
+            let end_day = nth_sunday(y, std.time.Month(4), 1)
+            if (m > 4 && m < 10) {
+                return false
+            }
+            if (m < 4 || m > 10) {
+                return true
+            }
+            if (m == 10) {
+                let start_prev = start_day - 1
+                return d > start_prev || (d == start_prev && h >= 16)
+            }
+            let end_prev = end_day - 1
+            d < end_prev || (d == end_prev && h < 16)
+        }
+    }
+}
+
+priv fn effective_offset_sec(ts: std.time.Timestamp, zone: SimpleZone) -> i64 {
+    let utc_dt = std.time.utc(ts)
+    if (is_dst_active(utc_dt, zone.dst, zone.offset_sec)) {
+        zone.offset_sec + 3600
+    } else {
+        zone.offset_sec
+    }
+}
+
+// All 38 standard UTC offsets worldwide (UTC-12:00 through UTC+14:00).
+// Defaults: index 27 = MNL (UTC+8), index 5 = CA (UTC-8, auto DST).
+priv fn tzbar_zones() -> Vec<SimpleZone> {
+    [
+        SimpleZone { label: c"BIT:", menu_name: c"UTC-12:00  Baker Island", offset_sec: -12 * 3600, group: 0, dst: .None },
+        SimpleZone { label: c"SST:", menu_name: c"UTC-11:00  Pago Pago / Niue", offset_sec: -11 * 3600, group: 0, dst: .None },
+        SimpleZone { label: c"HST:", menu_name: c"UTC-10:00  Honolulu (Hawaii)", offset_sec: -10 * 3600, group: 0, dst: .None },
+        SimpleZone { label: c"MRT:", menu_name: c"UTC-09:30  Marquesas Islands", offset_sec: -34200, group: 0, dst: .None },
+        SimpleZone { label: c"AKT:", menu_name: c"UTC-09:00  Anchorage (Alaska)", offset_sec: -9 * 3600, group: 0, dst: .Us },
+        SimpleZone { label: c"CA:",  menu_name: c"UTC-08:00  California (LA / SFO, auto DST)", offset_sec: -8 * 3600, group: 0, dst: .Us },
+        SimpleZone { label: c"MST:", menu_name: c"UTC-07:00  Denver / Phoenix", offset_sec: -7 * 3600, group: 0, dst: .Us },
+        SimpleZone { label: c"CST:", menu_name: c"UTC-06:00  Chicago / Mexico City", offset_sec: -6 * 3600, group: 0, dst: .Us },
+        SimpleZone { label: c"NYC:", menu_name: c"UTC-05:00  New York / Toronto", offset_sec: -5 * 3600, group: 0, dst: .Us },
+        SimpleZone { label: c"AST:", menu_name: c"UTC-04:00  Halifax / Santiago", offset_sec: -4 * 3600, group: 0, dst: .Us },
+        SimpleZone { label: c"NST:", menu_name: c"UTC-03:30  Newfoundland (St. John's)", offset_sec: -12600, group: 0, dst: .Us },
+        SimpleZone { label: c"BRT:", menu_name: c"UTC-03:00  Sao Paulo / Buenos Aires", offset_sec: -3 * 3600, group: 0, dst: .None },
+        SimpleZone { label: c"GST:", menu_name: c"UTC-02:00  South Georgia", offset_sec: -2 * 3600, group: 1, dst: .None },
+        SimpleZone { label: c"CVT:", menu_name: c"UTC-01:00  Azores / Cabo Verde", offset_sec: -1 * 3600, group: 1, dst: .None },
+        SimpleZone { label: c"UTC:", menu_name: c"UTC+00:00  UTC / London / Lisbon", offset_sec: 0, group: 1, dst: .None },
+        SimpleZone { label: c"CET:", menu_name: c"UTC+01:00  Paris / Berlin / Lagos", offset_sec: 1 * 3600, group: 1, dst: .Eu },
+        SimpleZone { label: c"EET:", menu_name: c"UTC+02:00  Athens / Cairo / Cape Town", offset_sec: 2 * 3600, group: 1, dst: .Eu },
+        SimpleZone { label: c"MSK:", menu_name: c"UTC+03:00  Moscow / Riyadh / Nairobi", offset_sec: 3 * 3600, group: 1, dst: .None },
+        SimpleZone { label: c"IRT:", menu_name: c"UTC+03:30  Tehran (Iran)", offset_sec: 12600, group: 2, dst: .None },
+        SimpleZone { label: c"DXB:", menu_name: c"UTC+04:00  Dubai / Baku", offset_sec: 4 * 3600, group: 2, dst: .None },
+        SimpleZone { label: c"AFT:", menu_name: c"UTC+04:30  Kabul (Afghanistan)", offset_sec: 16200, group: 2, dst: .None },
+        SimpleZone { label: c"PKT:", menu_name: c"UTC+05:00  Karachi / Tashkent", offset_sec: 5 * 3600, group: 2, dst: .None },
+        SimpleZone { label: c"IST:", menu_name: c"UTC+05:30  Mumbai / New Delhi", offset_sec: 19800, group: 2, dst: .None },
+        SimpleZone { label: c"NPT:", menu_name: c"UTC+05:45  Kathmandu (Nepal)", offset_sec: 20700, group: 2, dst: .None },
+        SimpleZone { label: c"BST:", menu_name: c"UTC+06:00  Dhaka / Almaty", offset_sec: 6 * 3600, group: 2, dst: .None },
+        SimpleZone { label: c"MMT:", menu_name: c"UTC+06:30  Yangon (Myanmar)", offset_sec: 23400, group: 2, dst: .None },
+        SimpleZone { label: c"BKK:", menu_name: c"UTC+07:00  Bangkok / Jakarta / Hanoi", offset_sec: 7 * 3600, group: 2, dst: .None },
+        SimpleZone { label: c"MNL:", menu_name: c"UTC+08:00  Manila / Singapore / Beijing", offset_sec: 8 * 3600, group: 2, dst: .None },
+        SimpleZone { label: c"CWT:", menu_name: c"UTC+08:45  Eucla (Australia)", offset_sec: 31500, group: 2, dst: .None },
+        SimpleZone { label: c"TYO:", menu_name: c"UTC+09:00  Tokyo / Seoul", offset_sec: 9 * 3600, group: 2, dst: .None },
+        SimpleZone { label: c"ACT:", menu_name: c"UTC+09:30  Adelaide / Darwin", offset_sec: 34200, group: 3, dst: .None },
+        SimpleZone { label: c"SYD:", menu_name: c"UTC+10:00  Sydney / Brisbane / Guam", offset_sec: 10 * 3600, group: 3, dst: .Au },
+        SimpleZone { label: c"LHT:", menu_name: c"UTC+10:30  Lord Howe Island", offset_sec: 37800, group: 3, dst: .Au },
+        SimpleZone { label: c"SBT:", menu_name: c"UTC+11:00  Noumea / Solomon Islands", offset_sec: 11 * 3600, group: 3, dst: .None },
+        SimpleZone { label: c"NZT:", menu_name: c"UTC+12:00  Auckland / Fiji", offset_sec: 12 * 3600, group: 3, dst: .None },
+        SimpleZone { label: c"CHT:", menu_name: c"UTC+12:45  Chatham Islands", offset_sec: 45900, group: 3, dst: .None },
+        SimpleZone { label: c"TOT:", menu_name: c"UTC+13:00  Tonga / Samoa", offset_sec: 13 * 3600, group: 3, dst: .None },
+        SimpleZone { label: c"LNT:", menu_name: c"UTC+14:00  Kiritimati (Line Islands)", offset_sec: 14 * 3600, group: 3, dst: .None },
+    ]
+}
+
+priv fn trim_working_set() needs { Kernel32 } {
+    let _ = Kernel32.set_process_working_set_size(Kernel32.get_current_process(), SIZE_MAX, SIZE_MAX)
+}
+
+priv fn show_error(step: str, code: u32) needs { User32 } {
+    provide { std.mem.Arena } {
+        let msg = "$step (GetLastError = $code)"
+        let cmsg = std.ffi.CStr.from_str(msg) catch { std.Malformed { .. } => return }
+        let _ = User32.message_box(0, cmsg, c"tzbar error", MB_ICONERROR)
+    }
+}
+
+// Samples the taskbar pixel immediately left of the widget so our solid
+// background blends seamlessly while staying 100% clickable everywhere.
+priv fn sample_taskbar_bg(x: i32, y: i32, fallback: u32) -> u32 needs { User32, Gdi32 } {
+    let screen_dc = User32.get_dc(0)
+    if (screen_dc == 0) {
+        return fallback
+    }
+    let sx = if (x > 2) { x - 2 } else { 0 }
+    let sy = y + 6
+    let px = Gdi32.get_pixel(screen_dc, sx, sy)
+    let _ = User32.release_dc(0, screen_dc)
+    if (px == CLR_INVALID) {
+        fallback
+    } else {
+        px
+    }
+}
+
+priv fn shift_left_of_window(cand: u64, self_hwnd: u64, tray_rc: Rect, mut anchor_left: i32) needs { User32 } {
+    if (cand == 0 || cand == self_hwnd) {
+        return
+    }
+    if (User32.is_window_visible(cand) == 0) {
+        return
+    }
+    let rc = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    if (User32.get_window_rect(cand, mut rc) == 0) {
+        return
+    }
+    let w = rc.right - rc.left
+    let h = rc.bottom - rc.top
+    if (w <= 20 || w > 400 || h <= 10) {
+        return
+    }
+    if (rc.bottom <= tray_rc.top || rc.top >= tray_rc.bottom) {
+        return
+    }
+    if (rc.left < anchor_left && rc.right >= anchor_left - 24 && rc.right <= tray_rc.right) {
+        anchor_left = rc.left
+    }
+}
+
+priv fn dock_next_to_tray(hwnd: u64, mut state: WidgetState) needs { User32, Gdi32 } {
+    let tray = User32.find_window(c"Shell_TrayWnd", 0)
+    if (tray == 0) {
+        return
+    }
+    let notify = User32.find_window_ex(tray, 0, c"TrayNotifyWnd", 0)
+    let tray_rc = Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    if (User32.get_window_rect(tray, mut tray_rc) == 0) {
+        return
+    }
+    let notify_rc = Rect { left: tray_rc.right - 220, top: tray_rc.top, right: tray_rc.right, bottom: tray_rc.bottom }
+    if (notify != 0) {
+        let _ = User32.get_window_rect(notify, mut notify_rc)
+    }
+
+    let anchor_left = notify_rc.left
+
+    let tm_child = User32.find_window_ex(tray, 0, c"TrafficMonitorTaskBar", 0)
+    shift_left_of_window(tm_child, hwnd, tray_rc, mut anchor_left)
+    let tm_top_bar = User32.find_window(c"TrafficMonitorTaskBar", 0)
+    shift_left_of_window(tm_top_bar, hwnd, tray_rc, mut anchor_left)
+    let tm_top = User32.find_window(c"TrafficMonitor", 0)
+    shift_left_of_window(tm_top, hwnd, tray_rc, mut anchor_left)
+
+    let prev: u64 = 0
+    loop (steps: u64 = 0) {
+        if (steps >= 32) {
+            break
+        }
+        let child = User32.find_window_ex_any(tray, prev, 0, 0)
+        if (child == 0) {
+            break
+        }
+        if (child != notify) {
+            shift_left_of_window(child, hwnd, tray_rc, mut anchor_left)
+        }
+        prev = child
+        continue(steps + 1)
+    }
+
+    let bar_h = tray_rc.bottom - tray_rc.top
+    let w = widget_width(state)
+    let h = if (bar_h > 0) { bar_h } else { WIDGET_H }
+    let x = anchor_left - w - DOCK_GAP
+    let y = tray_rc.top
+    if (x == state.last_x && y == state.last_y && w == state.last_w && h == state.last_h) {
+        let _ = User32.set_window_pos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE)
+        return
+    }
+    let fallback = if (state.dark_mode) { DARK_BG_FALLBACK } else { LIGHT_BG_FALLBACK }
+    state.sampled_bg = sample_taskbar_bg(x, y, fallback)
+    state.last_x = x
+    state.last_y = y
+    state.last_w = w
+    state.last_h = h
+    let _ = User32.set_window_pos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)
+}
+
+priv fn build_zone_submenu(zones: Vec<SimpleZone>, base_cmd: u64, active_idx: u64) -> u64 needs { User32 } {
+    let parent = User32.create_popup_menu()
+    let g0 = User32.create_popup_menu()
+    let g1 = User32.create_popup_menu()
+    let g2 = User32.create_popup_menu()
+    let g3 = User32.create_popup_menu()
+    if (parent == 0 || g0 == 0 || g1 == 0 || g2 == 0 || g3 == 0) {
+        if (g0 != 0) { let _ = User32.destroy_menu(g0) }
+        if (g1 != 0) { let _ = User32.destroy_menu(g1) }
+        if (g2 != 0) { let _ = User32.destroy_menu(g2) }
+        if (g3 != 0) { let _ = User32.destroy_menu(g3) }
+        if (parent != 0) { let _ = User32.destroy_menu(parent) }
+        return 0
+    }
+
+    loop (i: u64 = 0) {
+        if (i >= zones.len()) {
+            break
+        }
+        let z = zones[i]
+        let flags = if (i == active_idx) { MF_STRING | MF_CHECKED } else { MF_STRING }
+        let target = if (z.group == 0) {
+            g0
+        } else if (z.group == 1) {
+            g1
+        } else if (z.group == 2) {
+            g2
+        } else {
+            g3
+        }
+        let _ = User32.append_menu(target, flags, base_cmd + i, z.menu_name)
+        continue(i + 1)
+    }
+
+    let _ = User32.append_menu(parent, MF_POPUP, g0, c"Americas (UTC-12 to -3)")
+    let _ = User32.append_menu(parent, MF_POPUP, g1, c"Europe & Africa (UTC-2 to +3)")
+    let _ = User32.append_menu(parent, MF_POPUP, g2, c"Middle East & Asia (UTC+3:30 to +9)")
+    let _ = User32.append_menu(parent, MF_POPUP, g3, c"Australia & Pacific (UTC+9:30 to +14)")
+    parent
+}
+
+priv fn check_flag(on: bool) -> u32 {
+    if (on) { MF_STRING | MF_CHECKED } else { MF_STRING }
+}
+
+priv fn show_context_menu(hwnd: u64, zones: Vec<SimpleZone>, mut state: WidgetState) -> bool needs { User32, Gdi32 } {
+    let menu = User32.create_popup_menu()
+    let top_sub = build_zone_submenu(zones, CMD_TOP_BASE, state.top_idx)
+    let bot_sub = build_zone_submenu(zones, CMD_BOT_BASE, state.bot_idx)
+    if (menu == 0 || top_sub == 0 || bot_sub == 0) {
+        if (top_sub != 0) { let _ = User32.destroy_menu(top_sub) }
+        if (bot_sub != 0) { let _ = User32.destroy_menu(bot_sub) }
+        if (menu != 0) { let _ = User32.destroy_menu(menu) }
+        return false
+    }
+
+    let _ = User32.append_menu(menu, MF_STRING | MF_GRAYED | MF_DISABLED, 0, APP_VERSION)
+    let _ = User32.append_menu_sep(menu, MF_SEPARATOR, 0, 0)
+    let _ = User32.append_menu(menu, MF_POPUP, top_sub, c"Top timezone")
+    let _ = User32.append_menu(menu, MF_POPUP, bot_sub, c"Bottom timezone")
+    let _ = User32.append_menu_sep(menu, MF_SEPARATOR, 0, 0)
+    let _ = User32.append_menu(menu, check_flag(state.use_24h), CMD_TOGGLE_24H, c"24-hour format")
+    let _ = User32.append_menu(menu, check_flag(state.bold_label), CMD_TOGGLE_BOLD_LABEL, c"Bold labels")
+    let _ = User32.append_menu(menu, check_flag(state.bold_time), CMD_TOGGLE_BOLD_TIME, c"Bold time")
+    let _ = User32.append_menu(menu, check_flag(state.show_date), CMD_TOGGLE_DATE, c"Show date")
+    let _ = User32.append_menu(menu, check_flag(state.show_diff), CMD_TOGGLE_DIFF, c"Show hour diff")
+    let _ = User32.append_menu(menu, check_flag(state.dark_mode), CMD_TOGGLE_DARK, c"Dark taskbar theme")
+    let rate_sub = User32.create_popup_menu()
+    if (rate_sub != 0) {
+        let _ = User32.append_menu(rate_sub, check_flag(state.timer_ms == 500), CMD_REFRESH_500, c"500 ms (default)")
+        let _ = User32.append_menu(rate_sub, check_flag(state.timer_ms == 1000), CMD_REFRESH_1000, c"1000 ms (1 s)")
+        let _ = User32.append_menu(menu, MF_POPUP, rate_sub, c"Refresh rate")
+    }
+    let _ = User32.append_menu_sep(menu, MF_SEPARATOR, 0, 0)
+    let _ = User32.append_menu(menu, MF_STRING, CMD_ABOUT, c"About...")
+    let _ = User32.append_menu(menu, MF_STRING, CMD_EXIT, c"Exit")
+
+    let pt = Point { x: 0, y: 0 }
+    let _ = User32.get_cursor_pos(mut pt)
+    let _ = User32.set_foreground_window(hwnd)
+    let cmd = User32.track_popup_menu(
+        menu,
+        TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        0,
+    ).to_u64()
+    let _ = User32.destroy_menu(menu)
+
+    if (cmd == CMD_EXIT) {
+        return true
+    }
+    if (cmd == CMD_ABOUT) {
+        let _ = User32.message_box(
+            hwnd,
+            c"tzbar v1.0.0\nVibe Coded by: Sitzetzu\nBuilt in 100% Blood Programming.",
+            c"About tzbar",
+            MB_ICONINFORMATION,
+        )
+        return false
+    }
+    if (cmd >= CMD_TOP_BASE && cmd < CMD_TOP_BASE + zones.len()) {
+        state.top_idx = cmd - CMD_TOP_BASE
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd >= CMD_BOT_BASE && cmd < CMD_BOT_BASE + zones.len()) {
+        state.bot_idx = cmd - CMD_BOT_BASE
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd == CMD_TOGGLE_24H) {
+        state.use_24h = !state.use_24h
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd == CMD_TOGGLE_BOLD_LABEL) {
+        state.bold_label = !state.bold_label
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd == CMD_TOGGLE_BOLD_TIME) {
+        state.bold_time = !state.bold_time
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd == CMD_TOGGLE_DATE) {
+        state.show_date = !state.show_date
+        dock_next_to_tray(hwnd, mut state)
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd == CMD_TOGGLE_DIFF) {
+        state.show_diff = !state.show_diff
+        dock_next_to_tray(hwnd, mut state)
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd == CMD_TOGGLE_DARK) {
+        state.dark_mode = !state.dark_mode
+        let fallback = if (state.dark_mode) { DARK_BG_FALLBACK } else { LIGHT_BG_FALLBACK }
+        state.sampled_bg = sample_taskbar_bg(state.last_x, state.last_y, fallback)
+        let _ = User32.invalidate_rect(hwnd, 0, 1)
+    } else if (cmd == CMD_REFRESH_500) {
+        state.timer_ms = 500
+        let _ = User32.kill_timer(hwnd, TIMER_ID)
+        let _ = User32.set_timer(hwnd, TIMER_ID, 500, 0)
+    } else if (cmd == CMD_REFRESH_1000) {
+        state.timer_ms = 1000
+        let _ = User32.kill_timer(hwnd, TIMER_ID)
+        let _ = User32.set_timer(hwnd, TIMER_ID, 1000, 0)
+    }
+    false
+}
+
+priv fn draw_line(
+    hdc: u64,
+    y: i32,
+    label: std.ffi.CStr,
+    value: str,
+    label_font: u64,
+    time_font: u64,
+    label_color: u32,
+    text_color: u32,
+) needs { Gdi32 } {
+    provide { std.mem.Arena } {
+        let vc = std.ffi.CStr.from_str(value) catch { std.Malformed { .. } => return }
+        let _ = Gdi32.select_object(hdc, label_font)
+        let _ = Gdi32.set_text_color(hdc, label_color)
+        let _ = Gdi32.text_out(hdc, 4, y, label, label.len().to_i32())
+        let _ = Gdi32.select_object(hdc, time_font)
+        let _ = Gdi32.set_text_color(hdc, text_color)
+        let _ = Gdi32.text_out(hdc, 40, y, vc, value.len().to_i32())
+    }
+}
+
+priv fn format_diff_suffix(diff_sec: i64) -> str {
+    if (diff_sec == 0) {
+        return " 0h"
+    }
+    let sign = if (diff_sec < 0) { "-" } else { "+" }
+    let abs_sec = if (diff_sec < 0) { -diff_sec } else { diff_sec }
+    let h = abs_sec / 3600
+    let m = (abs_sec % 3600) / 60
+    let out = " $sign"
+    std.text.push_u64(mut out, h.to_u64())
+    out.push("h")
+    if (m > 0) {
+        if (m < 10) { out.push("0") }
+        std.text.push_u64(mut out, m.to_u64())
+    }
+    out
+}
+
+priv fn format_date_short(d: std.time.Date) -> str {
+    let out = " "
+    std.text.push_u64(mut out, d.month.to_u64())
+    out.push("/")
+    if (d.day < 10) { out.push("0") }
+    std.text.push_u64(mut out, d.day.to_u64())
+    out
+}
+
+priv fn format_short(t: std.time.TimeOfDay, use_24h: bool) -> str {
+    let out = ""
+    if (use_24h) {
+        if (t.hour < 10) { out.push("0") }
+        std.text.push_u64(mut out, t.hour.to_u64())
+        out.push(":")
+        if (t.minute < 10) { out.push("0") }
+        std.text.push_u64(mut out, t.minute.to_u64())
+        return out
+    }
+    let suffix = if (t.hour < 12) { "AM" } else { "PM" }
+    let h12: u8 = if (t.hour == 0) { 12 } else if (t.hour > 12) { t.hour - 12 } else { t.hour }
+    if (h12 < 10) { out.push(" ") }
+    std.text.push_u64(mut out, h12.to_u64())
+    out.push(":")
+    if (t.minute < 10) { out.push("0") }
+    std.text.push_u64(mut out, t.minute.to_u64())
+    out.push(" ")
+    out.push(suffix)
+    out
+}
+
+pub fn main() -> u8 {
+    provide { Kernel32, User32, Gdi32, std.sys.Clock.Live } {
+        let inst = Kernel32.get_module_handle(0)
+        let user32_mod = Kernel32.get_module_handle_name(c"user32.dll")
+        let def_wndproc = if (user32_mod != 0) {
+            Kernel32.get_proc_address(user32_mod, c"DefWindowProcA")
+        } else {
+            0
+        }
+        if (def_wndproc == 0) {
+            show_error("Failed to resolve DefWindowProcA", Kernel32.get_last_error())
+            return 1
+        }
+
+        let cls_name = c"TzBarTaskbarWidget"
+        let wc = WndClassExA {
+            cb_size: 80
+            style: 0
+            lpfn_wnd_proc: def_wndproc
+            cb_cls_extra: 0
+            cb_wnd_extra: 0
+            h_instance: inst
+            h_icon: 0
+            h_cursor: User32.load_cursor(0, IDC_ARROW)
+            hbr_background: 0
+            lpsz_menu_name: 0
+            lpsz_class_name: cls_name.as_ptr()
+            h_icon_sm: 0
+        }
+        if (User32.register_class(wc) == 0) {
+            show_error("RegisterClassExA failed", Kernel32.get_last_error())
+            return 1
+        }
+
+        let owner_tray = User32.find_window(c"Shell_TrayWnd", 0)
+        let hwnd = User32.create_window_ex(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            cls_name,
+            c"tzbar",
+            WS_POPUP,
+            100,
+            100,
+            104,
+            WIDGET_H,
+            owner_tray,
+            0,
+            inst,
+            0,
+        )
+        if (hwnd == 0) {
+            show_error("CreateWindowExA failed", Kernel32.get_last_error())
+            return 1
+        }
+
+        // Default: MNL (index 27) on top, CA (index 5, auto DST) on bottom, 12-hour format
+        let state = WidgetState {
+            top_idx: 27
+            bot_idx: 5
+            use_24h: false
+            dark_mode: false
+            bold_label: false
+            bold_time: false
+            show_date: false
+            show_diff: false
+            timer_ms: TIMER_MS
+            last_minute: -1
+            last_x: -1
+            last_y: -1
+            last_w: 104
+            last_h: WIDGET_H
+            sampled_bg: LIGHT_BG_FALLBACK
+        }
+        dock_next_to_tray(hwnd, mut state)
+        let _ = User32.show_window(hwnd, SW_SHOWNOACTIVATE)
+        let _ = User32.update_window(hwnd)
+        let _ = User32.set_timer(hwnd, TIMER_ID, TIMER_MS, 0)
+
+        let msg = Msg {
+            hwnd: 0
+            message: 0
+            _pad0: 0
+            wparam: 0
+            lparam: 0
+            time: 0
+            pt: Point { x: 0, y: 0 }
+            _pad1: 0
+        }
+        let zones = tzbar_zones()
+        let font_normal = Gdi32.create_font(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, c"Segoe UI")
+        let font_bold = Gdi32.create_font(-12, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, c"Segoe UI")
+        let bg_brush = Gdi32.create_solid_brush(state.sampled_bg)
+        let brush_color = state.sampled_bg
+        let trimmed = false
+
+        loop () {
+            let ok = User32.get_message(mut msg, 0, 0, 0)
+            if (ok <= 0) {
+                break
+            }
+            if (msg.message == WM_LBUTTONDOWN) {
+                state.bot_idx = (state.bot_idx + 1) % zones.len()
+                let _ = User32.invalidate_rect(hwnd, 0, 1)
+                continue
+            }
+            if (msg.message == WM_RBUTTONDOWN) {
+                if (show_context_menu(hwnd, zones, mut state)) {
+                    let _ = User32.destroy_window(hwnd)
+                    User32.post_quit_message(0)
+                } else {
+                    trim_working_set()
+                }
+                continue
+            }
+            if (msg.message == WM_MBUTTONDOWN) {
+                state.dark_mode = !state.dark_mode
+                let fallback = if (state.dark_mode) { DARK_BG_FALLBACK } else { LIGHT_BG_FALLBACK }
+                state.sampled_bg = sample_taskbar_bg(state.last_x, state.last_y, fallback)
+                let _ = User32.invalidate_rect(hwnd, 0, 1)
+                continue
+            }
+            if (msg.message == WM_KEYDOWN && msg.wparam == VK_ESCAPE) {
+                let _ = User32.destroy_window(hwnd)
+                User32.post_quit_message(0)
+                continue
+            }
+            if (msg.message == WM_TIMER) {
+                dock_next_to_tray(hwnd, mut state)
+                let cur_min = std.time.wall_ns() / 60000000000
+                if (cur_min != state.last_minute) {
+                    state.last_minute = cur_min
+                    trimmed = false
+                    let _ = User32.invalidate_rect(hwnd, 0, 1)
+                }
+                continue
+            }
+            if (msg.message == WM_PAINT) {
+                let ps = PaintStruct {
+                    hdc: 0
+                    f_erase: 0
+                    rc_paint: Rect { left: 0, top: 0, right: state.last_w, bottom: state.last_h }
+                    f_restore: 0
+                    f_inc_update: 0
+                    rgb_reserved: [0; 32]
+                }
+                let hdc = User32.begin_paint(hwnd, mut ps)
+                if (state.sampled_bg != brush_color) {
+                    let _ = Gdi32.delete_object(bg_brush)
+                    bg_brush = Gdi32.create_solid_brush(state.sampled_bg)
+                    brush_color = state.sampled_bg
+                }
+                let _ = User32.fill_rect(hdc, ps.rc_paint, bg_brush)
+                let label_col = if (state.dark_mode) { DARK_LABEL } else { LIGHT_LABEL }
+                let text_col = if (state.dark_mode) { DARK_TEXT } else { LIGHT_TEXT }
+                let label_font = if (state.bold_label) { font_bold } else { font_normal }
+                let time_font = if (state.bold_time) { font_bold } else { font_normal }
+                let old_font = Gdi32.select_object(hdc, time_font)
+                let _ = Gdi32.set_bk_mode(hdc, TRANSPARENT)
+
+                let cur_ns = std.time.wall_ns()
+                state.last_minute = cur_ns / 60000000000
+                let ts = std.time.Timestamp { ns: cur_ns }
+                let top_zone = zones[state.top_idx]
+                let bot_zone = zones[state.bot_idx]
+                let top_off = effective_offset_sec(ts, top_zone)
+                let bot_off = effective_offset_sec(ts, bot_zone)
+                let top_dt = std.time.at_offset(ts, top_off)
+                let bot_dt = std.time.at_offset(ts, bot_off)
+
+                let top_val = format_short(top_dt.time, state.use_24h)
+                let bot_val = format_short(bot_dt.time, state.use_24h)
+                if (state.show_date) {
+                    top_val.push(format_date_short(top_dt.date))
+                    bot_val.push(format_date_short(bot_dt.date))
+                }
+                if (state.show_diff) {
+                    bot_val.push(format_diff_suffix(bot_off - top_off))
+                }
+
+                let top_y = (state.last_h - 31) / 2
+                let bot_y = top_y + 15
+                draw_line(hdc, top_y, top_zone.label, top_val, label_font, time_font, label_col, text_col)
+                draw_line(hdc, bot_y, bot_zone.label, bot_val, label_font, time_font, label_col, text_col)
+                let _ = Gdi32.select_object(hdc, old_font)
+                let _ = User32.end_paint(hwnd, ps)
+                if (!trimmed) {
+                    trimmed = true
+                    trim_working_set()
+                }
+                continue
+            }
+            if (msg.message == WM_DESTROY) {
+                let _ = User32.kill_timer(hwnd, TIMER_ID)
+                User32.post_quit_message(0)
+                continue
+            }
+            let _ = User32.translate_message(msg)
+            let _ = User32.dispatch_message(msg)
+        }
+        let _ = Gdi32.delete_object(bg_brush)
+        let _ = Gdi32.delete_object(font_normal)
+        let _ = Gdi32.delete_object(font_bold)
+        0
+    }
+}

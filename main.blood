@@ -1,0 +1,97 @@
+namespace tzbar
+
+// tzbar: TrafficMonitor-style multiple timezone taskbar widget in 100% Blood.
+//
+// Terminal preview mode works on Linux, macOS, and Windows:
+//   blood run                    # prints the compact 2-line widget for MNL/UTC
+//   blood run -- --list          # lists all preset timezone pairs
+//   blood run -- --pair 1 --24h  # pick a pair index and use 24-hour time
+//   blood run -- --seconds       # include seconds
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run() catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("tzbar error: I/O failure")
+                return 1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("tzbar error: invalid --pair number")
+                return 1
+            }
+            std.Overflow { .. } => {
+                std.sys.Stdio.eprintln("tzbar error: --pair number out of range")
+                return 1
+            }
+        }
+    }
+}
+
+priv fn run() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    let args = std.os.args()
+    let pair_idx: u64 = 0
+    let use_24h = false
+    let show_seconds = false
+    let list_mode = false
+
+    loop (i: u64 = 0) {
+        if (i >= args.len()) {
+            break
+        }
+        let arg = args[i]
+        if (arg == "--24h") {
+            use_24h = true
+            continue(i + 1)
+        }
+        if (arg == "--seconds") {
+            show_seconds = true
+            continue(i + 1)
+        }
+        if (arg == "--list") {
+            list_mode = true
+            continue(i + 1)
+        }
+        if (arg == "--pair" && i + 1 < args.len()) {
+            pair_idx = std.num.parse_u64(args[i + 1])?
+            continue(i + 2)
+        }
+        if (arg == "--version" || arg == "-v") {
+            std.sys.Stdio.write_out("tzbar 1.0.0 - Vibe Coded by: Sitzetzu (100% Blood Programming)\n")?
+            return 0
+        }
+        if (arg == "--help" || arg == "-h") {
+            let help = "tzbar 1.0.0 - TrafficMonitor-style multi-timezone taskbar widget (100% Blood)\n"
+            help.push("Usage: tzbar [--pair N] [--24h] [--seconds] [--list] [--version]\n")
+            std.sys.Stdio.write_out(help)?
+            return 0
+        }
+        continue(i + 1)
+    }
+
+    let pairs = preset_pairs()
+    let ts = now_timestamp()
+    let base = default_format()
+    let fmt = ClockFormat { use_24h: use_24h || base.use_24h, show_seconds: show_seconds || base.show_seconds }
+
+    if (list_mode) {
+        let out = ""
+        loop (i: u64 = 0) {
+            if (i >= pairs.len()) {
+                break
+            }
+            let lines = format_widget_lines(ts, pairs[i], fmt)
+            out.push("[")
+            std.text.push_u64(mut out, i)
+            out.push("] ${lines.top}  |  ${lines.bottom}\n")
+            continue(i + 1)
+        }
+        std.sys.Stdio.write_out(out)?
+        return 0
+    }
+
+    let idx = pair_idx % pairs.len()
+    let lines = format_widget_lines(ts, pairs[idx], fmt)
+    let out = "${lines.top}\n${lines.bottom}\n"
+    std.sys.Stdio.write_out(out)?
+    0
+}

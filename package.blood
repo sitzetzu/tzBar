@@ -1,0 +1,5 @@
+Package {
+    name: "tzbar"
+    version: "1.0.0"
+    entry: "tzbar.main"
+}

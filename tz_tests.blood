@@ -1,0 +1,60 @@
+namespace tzbar
+
+// Unit tests for tzbar timezone math, DST rules, and 2-line formatting.
+
+test "formats Manila and UTC matching screenshot time" {
+    let ts = std.time.parse_rfc3339("2026-12-31T02:42:00Z")?
+    let pairs = preset_pairs()
+    let lines = format_widget_lines(ts, pairs[0], default_format())
+    assert lines.top == "MNL: 10:42 AM"
+    assert lines.bottom == "UTC:  2:42 AM"
+}
+
+test "formats day rollover badge when bottom zone is previous day" {
+    let ts = std.time.parse_rfc3339("2026-12-31T02:42:00Z")?
+    let pairs = preset_pairs()
+    // pairs[1] is MNL (10:42 AM Dec 31) / NYC (9:42 PM Dec 30 EST)
+    let lines = format_widget_lines(ts, pairs[1], default_format())
+    assert lines.top == "MNL: 10:42 AM"
+    assert lines.bottom == "NYC:  9:42 PM -1"
+}
+
+test "handles US DST in July" {
+    let ts = std.time.parse_rfc3339("2026-07-15T16:00:00Z")?
+    let nyc = TzEntry { code: "NYC", base_offset_sec: -5 * 3600, dst: .Us }
+    assert effective_offset_sec(ts, nyc) == -4 * 3600
+}
+
+test "handles EU DST in July and standard time in December" {
+    let lon = TzEntry { code: "LON", base_offset_sec: 0, dst: .Eu }
+    let summer = std.time.parse_rfc3339("2026-07-15T12:00:00Z")?
+    let winter = std.time.parse_rfc3339("2026-12-31T12:00:00Z")?
+    assert effective_offset_sec(summer, lon) == 3600
+    assert effective_offset_sec(winter, lon) == 0
+}
+
+test "handles Australia DST in December and standard time in July" {
+    let syd = TzEntry { code: "SYD", base_offset_sec: 10 * 3600, dst: .Au }
+    let summer = std.time.parse_rfc3339("2026-12-31T02:42:00Z")?
+    let winter = std.time.parse_rfc3339("2026-07-15T02:42:00Z")?
+    assert effective_offset_sec(summer, syd) == 11 * 3600
+    assert effective_offset_sec(winter, syd) == 10 * 3600
+}
+
+test "formats 24h mode and seconds" {
+    let ts = std.time.parse_rfc3339("2026-12-31T02:42:05Z")?
+    let pairs = preset_pairs()
+    let fmt = ClockFormat { use_24h: true, show_seconds: true }
+    let lines = format_widget_lines(ts, pairs[0], fmt)
+    assert lines.top == "MNL: 10:42:05"
+    assert lines.bottom == "UTC: 02:42:05"
+}
+
+test "formats midnight and noon correctly in 12h mode" {
+    let mid = std.time.parse_rfc3339("2026-12-31T00:00:00Z")?
+    let noon = std.time.parse_rfc3339("2026-12-31T12:00:00Z")?
+    let utc = TzEntry { code: "UTC", base_offset_sec: 0, dst: .None }
+    let pair = TzPair { top: utc.clone(), bottom: utc }
+    assert format_widget_lines(mid, pair, default_format()).top == "UTC: 12:00 AM"
+    assert format_widget_lines(noon, pair, default_format()).top == "UTC: 12:00 PM"
+}

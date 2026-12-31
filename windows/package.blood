@@ -1,0 +1,57 @@
+Package {
+    name: "tzbar_win32"
+    version: "1.0.0"
+    entry: "tzbar_win32.main"
+    ffi: Ffi {
+        symbols: [
+            "GetModuleHandleA",
+            "GetProcAddress",
+            "GetLastError",
+            "GetCurrentProcess",
+            "SetProcessWorkingSetSize",
+            "FindWindowA",
+            "FindWindowExA",
+            "GetWindowRect",
+            "IsWindowVisible",
+            "SetWindowPos",
+            "RegisterClassExA",
+            "CreateWindowExA",
+            "ShowWindow",
+            "UpdateWindow",
+            "DestroyWindow",
+            "DefWindowProcA",
+            "GetMessageA",
+            "TranslateMessage",
+            "DispatchMessageA",
+            "PostQuitMessage",
+            "SetTimer",
+            "KillTimer",
+            "InvalidateRect",
+            "BeginPaint",
+            "EndPaint",
+            "FillRect",
+            "CreateSolidBrush",
+            "DeleteObject",
+            "CreateFontA",
+            "SelectObject",
+            "SetBkMode",
+            "SetTextColor",
+            "TextOutA",
+            "LoadCursorA",
+            "MessageBoxA",
+            "CreatePopupMenu",
+            "AppendMenuA",
+            "TrackPopupMenu",
+            "DestroyMenu",
+            "GetCursorPos",
+            "SetForegroundWindow",
+            "GetDC",
+            "ReleaseDC",
+            "GetPixel",
+        ]
+        windows: Link {
+            libs: ["user32", "gdi32", "kernel32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}
