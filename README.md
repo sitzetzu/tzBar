@@ -1,8 +1,82 @@
-# tzbar
+<div align="center">
 
-A minimal, TrafficMonitor-style two-line multiple timezone widget for the **Windows 11/10 taskbar**, written in **100% Blood** (zero C source files, no WebView2, no Electron, no background services).
+<img src="windows/tzbar-widget-taskbar.png" alt="tzbar running in the Windows taskbar next to TrafficMonitor" width="100%" />
 
-**Version:** `1.0.0` · **Vibe Coded by: Sitzetzu** · **100% Blood Programming** (Blood `0.0.28`)
+<br />
+
+<h1><strong>tzbar</strong></h1>
+
+<h3><strong>A minimal, TrafficMonitor-style multi-timezone widget for the Windows taskbar.</strong></h3>
+<p>
+  Two-line live clock, date, and hour difference right beside the system tray — cycle zones with <kbd>Left-click</kbd> or configure with <kbd>Right-click</kbd>.<br />
+  Written in <strong>100% Blood</strong> (<code>0.0.28</code>): zero C source files, no WebView2, no Electron, no background services.
+</p>
+
+<br />
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <h2><strong>~0.2 MB</strong></h2>
+      <p>idle memory<br />footprint in<br />Task Manager</p>
+      <sub>TrafficMonitor: 2.8 MB<br />WebView2: 44+ MB</sub>
+    </td>
+    <td align="center" width="25%">
+      <h2><strong>38</strong></h2>
+      <p>standard UTC<br />offsets from<br />−12:00 to +14:00</p>
+      <sub>incl. :30 & :45 zones<br />in 4 regional menus</sub>
+    </td>
+    <td align="center" width="25%">
+      <h2><strong>Auto DST</strong></h2>
+      <p>built-in US,<br />EU & Australia<br />DST rules</p>
+      <sub>pure Blood <code>std.time</code><br />zero tzdata files</sub>
+    </td>
+    <td align="center" width="25%">
+      <h2><strong>0% CPU</strong></h2>
+      <p>single standalone<br /><code>.exe</code> with zero<br />network calls</p>
+      <sub>500 ms or 1000 ms<br />refresh rate</sub>
+    </td>
+  </tr>
+</table>
+
+<br />
+
+<p>
+  <a href="https://github.com/sitzetzu/tzBar/releases/latest">
+    <img src="https://img.shields.io/github/v/release/sitzetzu/tzBar?label=download&color=ff6b2b&style=flat-square" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/sitzetzu/tzBar/releases">
+    <img src="https://img.shields.io/github/downloads/sitzetzu/tzBar/total?label=downloads&color=555555&style=flat-square" alt="Total Downloads" />
+  </a>
+  <img src="https://img.shields.io/badge/Windows%2011%20%2F%2010-x64-333333?style=flat-square" alt="Windows 11 / 10" />
+  <br />
+  <img src="https://img.shields.io/badge/Blood-0.0.28-8b0000?style=flat-square" alt="Blood 0.0.28" />
+  <img src="https://img.shields.io/badge/network-100%25%20offline-555555?style=flat-square" alt="100% Offline" />
+  <img src="https://img.shields.io/badge/license-MIT-555555?style=flat-square" alt="License MIT" />
+</p>
+
+<br />
+
+<p>
+  <a href="https://github.com/sitzetzu/tzBar/releases/latest">
+    <img src="https://img.shields.io/badge/DOWNLOAD%20FOR%20WINDOWS-ff6b2b?style=for-the-badge" alt="Download for Windows" height="36" />
+  </a>
+</p>
+
+<p>
+  <a href="https://github.com/sitzetzu/tzBar">
+    <img src="https://img.shields.io/badge/GitHub-Repository-24292e?style=flat-square&logo=github" alt="GitHub" />
+  </a>
+  <a href="https://github.com/sitzetzu/tzBar/issues">
+    <img src="https://img.shields.io/badge/Report-Issue-d93f0b?style=flat-square&logo=github" alt="Report Issue" />
+  </a>
+</p>
+
+<p><sub><strong>Version:</strong> <code>1.0.0</code> · <strong>Vibe Coded by:</strong> Sitzetzu · <strong>100% Blood Programming</strong></sub></p>
+
+</div>
+
+---
 
 ## Why tzbar?
 
@@ -12,6 +86,12 @@ A minimal, TrafficMonitor-style two-line multiple timezone widget for the **Wind
 - **All 38 standard UTC offsets:** Includes every offset from `UTC-12:00` to `UTC+14:00` (including `:30` and `:45` zones), organized into 4 regional submenus.
 - **Automatic DST switching:** Built-in US, EU, and Australia DST rules in pure Blood using `std.time` (zero external tzdata files).
 - **Defaults:** `MNL` (UTC+8) on top, `CA` (California, UTC-8 with auto DST) on bottom, 12-hour format.
+
+<div align="center">
+  <img src="windows/tzbar-widget-processes.png" alt="Task Manager showing tzbar-widget at 0.2 MB memory and 0% CPU" width="85%" />
+  <br />
+  <sub><code>tzbar-widget.exe</code> running at <strong>0% CPU</strong> and <strong>0.2 MB</strong> memory alongside Traffic Monitor (2.8 MB) and WebView2 Manager (41.9 MB).</sub>
+</div>
 
 ## Controls
 
@@ -26,7 +106,7 @@ A minimal, TrafficMonitor-style two-line multiple timezone widget for the **Wind
 
 1. **Blood `0.0.28+`**
    ```powershell
-   Invoke-WebRequest -Uri "https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1" -OutFile "$env:TEMP\install-blood.ps1"
+   Invoke-WebRequest -Uri "[https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1](https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1)" -OutFile "$env:TEMP\install-blood.ps1"
    pwsh -File "$env:TEMP\install-blood.ps1"   # or: powershell -File "$env:TEMP\install-blood.ps1"
    ```
    Close and reopen PowerShell, then verify with `blood --version`.
@@ -86,7 +166,9 @@ tzbar/
 ├── tz_tests.blood             # Unit tests for DST, rollovers, and 12h/24h formatting
 ├── windows/
 │   ├── package.blood          # Windows GUI FFI manifest (user32, gdi32, kernel32)
-│   └── win32_taskbar.blood    # Standalone Win32 taskbar overlay widget (100% Blood)
+│   ├── win32_taskbar.blood    # Standalone Win32 taskbar overlay widget (100% Blood)
+│   ├── tzbar-widget-taskbar.png
+│   └── tzbar-widget-processes.png
 ├── CHANGELOG.md
 ├── LICENSE                    # MIT
 └── README.md
