@@ -19,7 +19,7 @@ A minimal, TrafficMonitor-style two-line multiple timezone widget for the **Wind
 | Action | Behavior |
 |---|---|
 | **Left-click** | Cycle bottom timezone |
-| **Right-click** | Open menu (`tzbar v1.0.0`, Top/Bottom timezones, 24-hour format, Bold labels, Bold time, Show date, Show hour diff, Dark taskbar theme, Refresh rate: 500 ms / 1000 ms, Start with Windows, About..., Exit) |
+| **Right-click** | Open menu (`tzbar v1.0.1`, Top/Bottom timezones, 24-hour format, Bold labels, Bold time, Show date, Show hour diff, Dark taskbar theme, Refresh rate: 500 ms / 1000 ms, Start with Windows, About..., Exit) |
 | **Middle-click** | Toggle light / dark taskbar theme |
 | **Esc** | Close widget |
 
@@ -81,7 +81,7 @@ blood run -- --version       # prints tzbar 1.0.0
 
 ```text
 tzbar/
-├── package.blood              # Core CLI & test package manifest (v1.0.0)
+├── package.blood              # Core CLI & test package manifest (v1.0.1)
 ├── main.blood                 # Terminal preview entry point
 ├── tz.blood                   # Pure-Blood timezone, DST, and 2-line formatter
 ├── tz_tests.blood             # Unit tests for DST, rollovers, and 12h/24h formatting
@@ -106,7 +106,7 @@ tzbar/
 
 - **`blood` or `clang` is not recognized:** Close and reopen PowerShell after installing, and verify `%LOCALAPPDATA%\Programs\Blood\bin` and `C:\Program Files\LLVM\bin` are in your user `PATH`.
 - **`ffi.symbols does not admit C symbol ...`:** Ensure both `windows/package.blood` and `windows/win32_taskbar.blood` are updated together.
-- **Widget sits behind the taskbar after clicking blank taskbar space:** `tzbar` sets `Shell_TrayWnd` as the popup owner and re-asserts `HWND_TOPMOST` every second; make sure you are running `v1.0.0`.
+- **Widget sits behind the taskbar after clicking blank taskbar space:** `tzbar` sets `Shell_TrayWnd` as the popup owner and re-asserts `HWND_TOPMOST` every second; make sure you are running `v1.0.1`.
 - **Rebuilding while running:** Close the running `tzbar-widget.exe` (right-click → **Exit** or Task Manager) before running `blood build` so the output binary isn't locked.
 
 ## License
