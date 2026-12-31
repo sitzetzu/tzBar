@@ -9,7 +9,7 @@
 <h3><strong>A minimal, TrafficMonitor-style multi-timezone widget for the Windows taskbar.</strong></h3>
 <p>
   Two-line live clock, date, and hour difference right beside the system tray — cycle zones with <kbd>Left-click</kbd> or configure with <kbd>Right-click</kbd>.<br />
-  Written in <strong>100% Blood</strong> (<code>0.0.28</code>): zero C source files, no WebView2, no Electron, no background services.
+  Written in <strong>100% Blood</strong> (<code>0.0.28</code>): zero C source files, no Electron, no background services.
 </p>
 
 <br />
@@ -19,7 +19,7 @@
     <td align="center" width="25%">
       <h2><strong>~0.2 MB</strong></h2>
       <p>idle memory<br />footprint in<br />Task Manager</p>
-      <sub>TrafficMonitor: 2.8 MB<br />WebView2: 44+ MB</sub>
+      <sub>TrafficMonitor:<br />2.8 MB</sub>
     </td>
     <td align="center" width="25%">
       <h2><strong>38</strong></h2>
@@ -80,7 +80,7 @@
 
 ## Why tzbar?
 
-- **Ultra-lightweight & standalone:** Uses **~0.2 MB idle (0.2–0.7 MB active)** in Task Manager (vs. ~2.8 MB for TrafficMonitor and ~44+ MB for WebView2-based widgets) with a single executable and zero helper processes or network calls.
+- **Ultra-lightweight & standalone:** Uses **~0.2 MB idle (0.2–0.7 MB active)** in Task Manager (vs. ~2.8 MB for TrafficMonitor) with a single executable and zero helper processes or network calls.
 - **TrafficMonitor-aware docking:** Automatically anchors to the left of TrafficMonitor (when running) or directly left of the Windows system tray chevron (`^`), vertically aligned to the taskbar.
 - **Seamless ClearType look & full clickability:** Samples the exact taskbar pixel color beside the widget so `Segoe UI` 9pt ClearType text blends cleanly with the taskbar while keeping the entire widget rectangle reliably clickable.
 - **All 38 standard UTC offsets:** Includes every offset from `UTC-12:00` to `UTC+14:00` (including `:30` and `:45` zones), organized into 4 regional submenus.
@@ -91,7 +91,7 @@
 <div align="center">
   <img src="windows/tzbar-widget-processes.png" alt="Task Manager showing tzbar-widget at 0.2 MB memory and 0% CPU" width="85%" />
   <br />
-  <sub><code>tzbar-widget.exe</code> running at <strong>0% CPU</strong> and <strong>0.2 MB</strong> memory alongside Traffic Monitor (2.8 MB) and WebView2 Manager (41.9 MB).</sub>
+  <sub><code>tzbar-widget.exe</code> running at <strong>0% CPU</strong> and <strong>0.2 MB</strong> memory alongside Traffic Monitor (2.8 MB).</sub>
 </div>
 
 ## Controls
@@ -194,4 +194,3 @@ tzbar/
 ## License
 
 MIT — see [LICENSE](LICENSE).
-````[cite: 4, 5, 6]
