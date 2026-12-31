@@ -9,7 +9,7 @@
 <h3><strong>A minimal, TrafficMonitor-style multi-timezone widget for the Windows taskbar.</strong></h3>
 <p>
   Two-line live clock, date, and hour difference right beside the system tray — cycle zones with <kbd>Left-click</kbd> or configure with <kbd>Right-click</kbd>.<br />
-  Written in <strong>100% Blood</strong> (<code>0.0.28</code>): zero C source files, no WebView2, no Electron, no background services.
+  Written in <strong>100% Blood language</strong> (<code>0.0.28</code>): zero C source files, no WebView2, no Electron, no background services.
 </p>
 
 <br />
