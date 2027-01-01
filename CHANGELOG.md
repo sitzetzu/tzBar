@@ -2,6 +2,25 @@
 
 All notable changes to **tzbar** are documented in this file.
 
+## [1.0.3] - 2027-01-01
+
+### Added
+- Automatic **Start with Windows** path verification on startup: compares the stored `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry against the current quoted executable path (`GetModuleFileNameA`) and updates it automatically if the folder or binary was moved or upgraded.
+
+## [1.0.2] - 2027-01-01
+
+### Fixed
+- Quoted the executable path written to `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` so **Start with Windows** works reliably even when paths contain spaces.
+- Waited up to 30 seconds for `Shell_TrayWnd` (`explorer.exe`) on Windows login before creating the owned popup window and docking beside TrafficMonitor.
+
+### Changed
+- Adopted folder-based semantic versioning (`tzbar-v1.0.2\tzbar-widget.exe`) while keeping the executable filename stable (`tzbar-widget.exe`).
+
+## [1.0.1] - 2027-01-01
+
+### Fixed
+- Prevented dark blue/black background after waking from sleep by adding a luminance sanity check in `sample_taskbar_bg`, handling `WM_POWERBROADCAST`, and re-verifying the taskbar color on timer ticks.
+
 ## [1.0.0] - 2026-12-31
 
 ### Added

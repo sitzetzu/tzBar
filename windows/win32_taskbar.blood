@@ -49,7 +49,7 @@ pub const MB_ICONINFORMATION: u32 = 0x00000040
 pub const CLR_INVALID: u32 = 0xFFFFFFFF
 
 // Menu flags & command IDs
-pub const APP_VERSION: std.ffi.CStr = c"tzbar v1.0.0"
+pub const APP_VERSION: std.ffi.CStr = c"tzbar v1.0.3"
 pub const MF_STRING: u32 = 0x0000
 pub const MF_GRAYED: u32 = 0x0001
 pub const MF_DISABLED: u32 = 0x0002
@@ -148,6 +148,7 @@ extern service Kernel32 {
     fn get_module_file_name(hmodule: u64, @ptr mut buf: [u8], size: u32) -> u32 = "GetModuleFileNameA"
     fn get_proc_address(hmodule: u64, proc_name: std.ffi.CStr) -> u64 = "GetProcAddress"
     fn get_last_error() -> u32 = "GetLastError"
+    fn sleep_ms(ms: u32) = "Sleep"
     fn get_current_process() -> u64 = "GetCurrentProcess"
     fn set_process_working_set_size(proc: u64, min_bytes: u64, max_bytes: u64) -> i32 = "SetProcessWorkingSetSize"
 }
@@ -244,6 +245,7 @@ extern service Advapi32 {
     fn reg_set_value_bytes(hkey: u64, name: std.ffi.CStr, reserved: u32, kind: u32, @ptr data: [u8], cb: u32) -> i32 = "RegSetValueExA"
     fn reg_query_value_dword(hkey: u64, name: std.ffi.CStr, reserved: u64, mut kind: u32, mut data: u32, mut cb: u32) -> i32 = "RegQueryValueExA"
     fn reg_query_value_probe(hkey: u64, name: std.ffi.CStr, reserved: u64, mut kind: u32, data: u64, mut cb: u32) -> i32 = "RegQueryValueExA"
+    fn reg_query_value_bytes(hkey: u64, name: std.ffi.CStr, reserved: u64, mut kind: u32, @ptr mut data: [u8], mut cb: u32) -> i32 = "RegQueryValueExA"
     fn reg_delete_value(hkey: u64, name: std.ffi.CStr) -> i32 = "RegDeleteValueA"
     fn reg_close_key(hkey: u64) -> i32 = "RegCloseKey"
 }
@@ -482,16 +484,66 @@ priv fn load_settings(mut state: WidgetState, zone_count: u64) needs { Advapi32 
     state.timer_ms = if ((val & (1 << 18)) != 0) { 1000 } else { 500 }
 }
 
-priv fn is_autostart_enabled() -> bool needs { Advapi32 } {
+priv fn current_quoted_exe_path() -> Vec<u8> needs { Kernel32 } {
+    let buf: Vec<u8> = Vec.filled(520, 0)
+    let n = Kernel32.get_module_file_name(0, mut buf, 517)
+    if (n == 0) {
+        return []
+    }
+    let quoted: Vec<u8> = Vec.with_capacity(n.to_u64() + 3)
+    quoted.push(34)
+    loop (i: u64 = 0) {
+        if (i >= n.to_u64()) {
+            break
+        }
+        quoted.push(buf[i])
+        continue(i + 1)
+    }
+    quoted.push(34)
+    quoted.push(0)
+    quoted
+}
+
+priv fn bytes_equal(a: [u8], b: [u8]) -> bool {
+    if (a.len() != b.len()) {
+        return false
+    }
+    loop (i: u64 = 0) {
+        if (i >= a.len()) {
+            break
+        }
+        if (a[i] != b[i]) {
+            return false
+        }
+        continue(i + 1)
+    }
+    true
+}
+
+// If Start with Windows is enabled, verify the stored Run key path matches the
+// current executable path (including quotes) and update it automatically if moved/renamed.
+priv fn sync_autostart_path() -> bool needs { Advapi32, Kernel32 } {
     let hkey: u64 = 0
     if (Advapi32.reg_open_key_ex(HKEY_CURRENT_USER, c"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_READ, mut hkey) != 0) {
         return false
     }
     let kind: u32 = 0
-    let cb: u32 = 0
-    let rc = Advapi32.reg_query_value_probe(hkey, c"tzbar", 0, mut kind, 0, mut cb)
+    let cb: u32 = 520
+    let existing: Vec<u8> = Vec.filled(520, 0)
+    let rc = Advapi32.reg_query_value_bytes(hkey, c"tzbar", 0, mut kind, mut existing, mut cb)
     let _ = Advapi32.reg_close_key(hkey)
-    rc == 0 && kind == REG_SZ && cb > 0
+    if (rc != 0 || kind != REG_SZ || cb == 0) {
+        return false
+    }
+    let expected = current_quoted_exe_path()
+    if (expected.len() == 0) {
+        return true
+    }
+    let stored = existing.slice(0, cb.to_u64())
+    if (!bytes_equal(stored, expected)) {
+        let _ = set_autostart(true)
+    }
+    true
 }
 
 priv fn set_autostart(enable: bool) -> bool needs { Advapi32, Kernel32 } {
@@ -511,10 +563,9 @@ priv fn set_autostart(enable: bool) -> bool needs { Advapi32, Kernel32 } {
         return false
     }
     let ok = if (enable) {
-        let buf: Vec<u8> = Vec.filled(520, 0)
-        let n = Kernel32.get_module_file_name(0, mut buf, 519)
-        if (n > 0) {
-            Advapi32.reg_set_value_bytes(hkey, c"tzbar", 0, REG_SZ, buf, n + 1) == 0
+        let quoted = current_quoted_exe_path()
+        if (quoted.len() > 0) {
+            Advapi32.reg_set_value_bytes(hkey, c"tzbar", 0, REG_SZ, quoted, quoted.len().to_u32()) == 0
         } else {
             false
         }
@@ -756,7 +807,7 @@ priv fn show_context_menu(hwnd: u64, zones: Vec<SimpleZone>, mut state: WidgetSt
     if (cmd == CMD_ABOUT) {
         let _ = User32.message_box(
             hwnd,
-            c"tzbar v1.0.0\nVibe Coded by: Sitzetzu\nBuilt with Blood Language.",
+            c"tzbar v1.0.3\nVibe Coded by: Sitzetzu\nBuilt with Blood Language.",
             c"About tzbar",
             MB_ICONINFORMATION,
         )
@@ -921,7 +972,15 @@ pub fn main() -> u8 {
             return 1
         }
 
-        let owner_tray = User32.find_window(c"Shell_TrayWnd", 0)
+        let owner_tray: u64 = 0
+        loop (wait_i: u64 = 0) {
+            owner_tray = User32.find_window(c"Shell_TrayWnd", 0)
+            if (owner_tray != 0 || wait_i >= 60) {
+                break
+            }
+            Kernel32.sleep_ms(500)
+            continue(wait_i + 1)
+        }
         let hwnd = User32.create_window_ex(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             cls_name,
@@ -962,7 +1021,7 @@ pub fn main() -> u8 {
         }
         let zones = tzbar_zones()
         load_settings(mut state, zones.len())
-        state.autostart = is_autostart_enabled()
+        state.autostart = sync_autostart_path()
         dock_next_to_tray(hwnd, mut state)
         let _ = User32.show_window(hwnd, SW_SHOWNOACTIVATE)
         let _ = User32.update_window(hwnd)

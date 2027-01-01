@@ -56,11 +56,11 @@ priv fn run() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { 
             continue(i + 2)
         }
         if (arg == "--version" || arg == "-v") {
-            std.sys.Stdio.write_out("tzbar 1.0.0 - Vibe Coded by: Sitzetzu (Blood Language)\n")?
+            std.sys.Stdio.write_out("tzbar 1.0.3 - Vibe Coded by: Sitzetzu (Blood Language)\n")?
             return 0
         }
         if (arg == "--help" || arg == "-h") {
-            let help = "tzbar 1.0.0 - TrafficMonitor-style multi-timezone taskbar widget (100% Blood)\n"
+            let help = "tzbar 1.0.3 - TrafficMonitor-style multi-timezone taskbar widget (100% Blood)\n"
             help.push("Usage: tzbar [--pair N] [--24h] [--seconds] [--list] [--version]\n")
             std.sys.Stdio.write_out(help)?
             return 0

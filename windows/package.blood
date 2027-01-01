@@ -1,6 +1,6 @@
 Package {
     name: "tzbar_win32"
-    version: "1.0.0"
+    version: "1.0.3"
     entry: "tzbar_win32.main"
     ffi: Ffi {
         symbols: [
@@ -9,6 +9,7 @@ Package {
             "GetProcAddress",
             "GetLastError",
             "GetCurrentProcess",
+            "Sleep",
             "SetProcessWorkingSetSize",
             "FindWindowA",
             "FindWindowExA",
